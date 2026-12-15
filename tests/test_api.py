@@ -119,3 +119,16 @@ def test_rate_limit_returns_429(ensemble):
     with TestClient(create_app(settings, ensemble=ensemble)) as c:
         codes = [c.post("/api/predict", json={}).status_code for _ in range(3)]
     assert codes == [200, 200, 429]
+
+
+def test_startup_survives_unwritable_model_dir(ensemble, tmp_path, monkeypatch):
+    """torch.save reports a read-only volume as RuntimeError, not OSError."""
+    from dynamis.api.app import load_or_train
+
+    def read_only(self, path):
+        raise RuntimeError("open file failed with strerror: Read-only file system")
+
+    monkeypatch.setattr("dynamis.model.data.make_dataset", lambda **kw: None)
+    monkeypatch.setattr(DeepEnsemble, "fit", lambda self, *a, **kw: ensemble)
+    monkeypatch.setattr(DeepEnsemble, "save", read_only)
+    assert load_or_train(Settings(model_path=tmp_path / "surrogate.pt")) is not None

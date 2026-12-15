@@ -1,5 +1,7 @@
 # Dynamis API: FastAPI + the physics/ML pipeline, CPU-only PyTorch.
-FROM python:3.10-slim
+# Self-contained: every dependency is installed, and the surrogate trained, during the build.
+# No BuildKit-only syntax, so it also builds where the buildx plugin is absent.
+FROM python:3.10.22-slim-trixie AS base
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -8,15 +10,23 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# torch first, from the CPU wheel index: its own layer, so code changes don't re-download it.
-# (the image's bundled pip is too old for that index's metadata, hence the upgrade)
-RUN pip install --upgrade pip \
- && pip install torch==2.11.0+cpu --index-url https://download.pytorch.org/whl/cpu \
-      --extra-index-url https://pypi.org/simple
+# dependencies first, in their own layers, so code changes don't re-download them
+RUN pip install pip==26.1.2 setuptools==80.9.0
+COPY deploy/requirements.txt ./
+RUN pip install -r requirements.txt
+RUN pip install --no-deps torch==2.11.0+cpu --index-url https://download.pytorch.org/whl/cpu
 
 COPY pyproject.toml README.md ./
 COPY src ./src
-RUN pip install ".[ml,web]"
+# --no-index: fail here if pyproject.toml needs something requirements.txt doesn't pin
+RUN pip install --no-index --no-build-isolation ".[ml,web]" && pip check
+
+# train the surrogate from the simulator (fixed seeds; one thread is faster for nets this small)
+FROM base AS model
+RUN OMP_NUM_THREADS=1 dynamis train --out /model/surrogate.pt
+
+FROM base
+COPY --from=model /model/surrogate.pt /app/models/surrogate.pt
 
 RUN useradd --create-home --uid 10001 dynamis
 USER dynamis

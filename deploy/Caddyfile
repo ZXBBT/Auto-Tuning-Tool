@@ -2,7 +2,7 @@
 # terminates TLS for the direct (non-Cloudflare) ingress path.
 {
 	admin off
-	email {$ACME_EMAIL:admin@example.com}
+	{$ACME_EMAIL_LINE}
 }
 
 (app) {
@@ -52,8 +52,9 @@
 	import app
 }
 
-# Path B: direct ingress. The router forwards 80/443 to this machine; Caddy obtains and
-# renews a Let's Encrypt certificate for the domain automatically.
+# Path B: direct ingress (home router forward, or a cloud server's public IP). For a domain,
+# Caddy obtains and renews a Let's Encrypt certificate. compose.cloud.yaml without a domain
+# makes this `:80`: plain HTTP on the server's IP.
 {$DOMAIN_DIRECT:localhost} {
 	# CF-Connecting-IP is only trustworthy when Cloudflare set it; on this path it can only
 	# be a forgery (used to dodge the per-IP rate limit), so drop it.

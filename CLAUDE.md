@@ -79,24 +79,25 @@ held-out error plateaus by ~2000 samples; the default n=3000 is already past it)
 - `src/dynamis/telemetry/` — `can` (DBC-style codec, CRC-8 J1850, alive counter; layout is
   illustrative), `stream` (looping simulated drive cycle → CAN frames for the WebSocket).
 - `frontend/` — React + TS + Vite + Recharts web app (5 tabs). `deploy/` — Dockerfiles,
-  Caddyfile, `DEPLOY.md`. Root: `compose.yaml` (+ `compose.direct.yaml` overlay), `.env.example`.
-- `scripts/` — demo runners per stage. `tests/` — 10 files, 46 tests.
+  Caddyfile, `DEPLOY.md`. Root: `compose.yaml` (+ overlays `compose.direct.yaml` = home, `compose.cloud.yaml` = cloud server),
+  `.env.example` (optional).
+- `scripts/` — demo runners per stage. `tests/` — 10 files, 47 tests.
 
 ## Environment & commands
 
-- Python **3.10.12**; venv at `/mnt/d/project/.venv` (created `--without-pip` + get-pip
+- Python **3.10.12**; venv at `/mnt/d/project/Dynamis/.venv` (created `--without-pip` + get-pip
   bootstrap because system Python lacked ensurepip — do **not** `apt`/sudo).
 - Base deps: numpy/scipy/pandas/matplotlib/pyyaml/typer. ML extra: **PyTorch
   2.11.0+cu128** (CUDA 12.8) on **RTX 5070 Ti** (Blackwell, sm_120). Installed editable;
   CLI entry point `dynamis`.
 - Always invoke the venv explicitly (the shell resets cwd between commands):
   ```bash
-  cd /mnt/d/project && .venv/bin/python -m pytest -q      # 46 tests
-  cd /mnt/d/project && .venv/bin/ruff check                # lint
-  cd /mnt/d/project && .venv/bin/dynamis --help            # CLI
-  cd /mnt/d/project && .venv/bin/uvicorn dynamis.api.app:create_app --factory --port 8000
-  cd /mnt/d/project/frontend && . ~/.nvm/nvm.sh && npm run dev   # Vite proxies /api -> :8000
-  cd /mnt/d/project && DOCKER_CONFIG=<empty dir> docker compose up -d --build  # -> :8080
+  cd /mnt/d/project/Dynamis && .venv/bin/python -m pytest -q      # 47 tests
+  cd /mnt/d/project/Dynamis && .venv/bin/ruff check                # lint
+  cd /mnt/d/project/Dynamis && .venv/bin/dynamis --help            # CLI
+  cd /mnt/d/project/Dynamis && .venv/bin/uvicorn dynamis.api.app:create_app --factory --port 8000
+  cd /mnt/d/project/Dynamis/frontend && . ~/.nvm/nvm.sh && npm run dev   # Vite proxies /api -> :8000
+  cd /mnt/d/project/Dynamis && DOCKER_CONFIG=<empty dir> docker compose up -d --build  # -> :8080
   ```
 - Node 22 via nvm in `~/.nvm` (user-space). Docker Desktop with WSL integration; its
   `credsStore: desktop.exe` helper fails from WSL, so run docker with `DOCKER_CONFIG`
@@ -121,6 +122,11 @@ held-out error plateaus by ~2000 samples; the default n=3000 is already past it)
 - **torch `set_num_threads` is per-thread**: set it in the job worker (ThreadPoolExecutor
   initializer) or the optimizer runs ~10x slower there. First torch op from the venv on
   `/mnt/d` costs ~20 s (lazy lib loading over 9P); in Docker it's fast. API warms up at startup.
+- **Docker must build on a bare host** (only Engine + Compose): the model is trained in the image
+  build (no `models/` mount), `.dockerignore` is an allowlist, Python deps are pinned in
+  `deploy/requirements.txt` (update it with `pyproject.toml`; the build fails otherwise), and the
+  Dockerfiles use no BuildKit-only syntax. Don't use `cpus:` in Compose (fails on 1-vCPU hosts).
+- **`torch.save` to a read-only path raises `RuntimeError`**, not `OSError`.
 - **Recharts finds axes/grid/tooltip by element type** — wrapper *components* silently don't
   render; `frontend/src/components/axes.tsx` exposes plain functions returning elements.
 
@@ -140,6 +146,8 @@ record kept current by the `ddns` container; Let's Encrypt cert via HTTP-01; `.e
 `https://tuner.dynamistuning.com` (tunnel `dynamis`, route → `http://web:8080`, 4 QUIC conns
 yvr01/sea08; `.env` sets `COMPOSE_PROFILES=tunnel`). Both paths pass the Playwright UI test.
 W5 next: README/resume bullets/demo script.
+Cloud-ready Compose (Dec 2026): tested on blank VMs; not yet deployed to a real server
+(`deploy/DEPLOY.md`, "Cloud server").
 
 **Pending:**
 - **M3 proper (real-data calibration)** — the gating item. User is sourcing a real EA888

@@ -1,5 +1,7 @@
 # Dynamis demo stack.
-#   local only:          docker compose up -d --build              -> http://localhost:8080
+# Needs only Docker: dependencies and the trained model are built into the images, .env is optional.
+#   private:             docker compose up -d --build              -> http://localhost:8080
+#   cloud server:        docker compose -f compose.yaml -f compose.cloud.yaml up -d --build
 #   + Cloudflare Tunnel: docker compose --profile tunnel up -d     (needs TUNNEL_TOKEN in .env)
 #   + direct ingress:    docker compose -f compose.yaml -f compose.direct.yaml up -d
 # See deploy/DEPLOY.md.
@@ -14,13 +16,12 @@ services:
     restart: unless-stopped
     environment:
       DYNAMIS_TORCH_THREADS: "2"
-    volumes:
-      # trained surrogate ensemble (run `dynamis train` once); read-only in the container
-      - ./models:/app/models:ro
     expose:
       - "8000"
     mem_limit: 2g
-    cpus: 2.0
+    # at most 2 CPUs' worth of time. Not `cpus: 2.0`: Docker refuses that on a 1-vCPU host.
+    cpu_period: 100000
+    cpu_quota: 200000
 
   web:
     build:
@@ -33,7 +34,8 @@ services:
         condition: service_healthy
     environment:
       DOMAIN_DIRECT: ${DOMAIN_DIRECT:-localhost}
-      ACME_EMAIL: ${ACME_EMAIL:-admin@example.com}
+      # a whole Caddyfile line, empty without an email: placeholder addresses can't register with ACME
+      ACME_EMAIL_LINE: "${ACME_EMAIL:+email ${ACME_EMAIL:-}}"
     ports:
       # loopback only: the tunnel connector reaches Caddy over the Docker network instead
       - "127.0.0.1:8080:8080"

@@ -101,7 +101,7 @@ def load_or_train(settings: Settings):
     try:
         settings.model_path.parent.mkdir(parents=True, exist_ok=True)
         ens.save(str(settings.model_path))
-    except OSError as e:  # read-only volume is fine; we just retrain next start
+    except (OSError, RuntimeError) as e:  # read-only volume is fine (torch.save raises RuntimeError for it)
         log.warning("could not save trained model: %s", e)
     return ens
 

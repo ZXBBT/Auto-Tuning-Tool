@@ -1,17 +1,23 @@
-# keep the build context small: only what the images need
-.git
-.venv
+# Allowlist: only what the images need, so nothing that happens to exist on the building
+# machine (trained models, venvs, node_modules, build output, secrets) can get into a build.
+*
+!pyproject.toml
+!README.md
+!src
+!frontend
+!deploy/requirements.txt
+!deploy/Caddyfile
+
+# generated or private files inside the allowed directories
 **/__pycache__
 **/*.py[cod]
-.mypy_cache
-.pytest_cache
-.ruff_cache
-data
-models
-docs
-scripts
-tests
+**/*.egg-info
+**/*.pt
+**/*.tsbuildinfo
+**/*.log
+**/*.local
+**/*.env
+**/.env
+**/.env.*
 frontend/node_modules
 frontend/dist
-.env
-*.log

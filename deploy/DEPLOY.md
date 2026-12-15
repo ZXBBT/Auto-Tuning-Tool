@@ -1,4 +1,88 @@
-# Deploying the Dynamis demo from a home PC
+# Deploying the Dynamis demo
+
+The images are self-contained: dependencies are installed and the surrogate is trained during
+`docker compose build`. A host needs only Docker Engine and Docker Compose.
+
+- [Cloud server](#cloud-server): a new Linux machine with a public IP.
+- [Home PC](#home-pc): behind a router, through a tunnel or port forwarding.
+
+---
+
+# Cloud server
+
+Needs: x86-64 (ARM64 is untested for the API image), 1 vCPU, 1 GB RAM, 10 GB disk, and outbound
+internet for the build.
+The first build takes a few minutes. If your user isn't in the `docker` group, prefix the
+`docker` commands with `sudo`.
+
+## 1. Copy the source
+
+Only committed files are deployed. No `models/`, `.venv`, `node_modules` or `.env` is needed.
+From your PC (bash or PowerShell), with `user@server` replaced:
+
+```bash
+git -c core.autocrlf=false archive --format=tar.gz -o ../dynamis.tar.gz HEAD
+scp ../dynamis.tar.gz user@server:dynamis.tar.gz
+ssh user@server "mkdir -p dynamis && cd dynamis && rm -rf src frontend deploy && tar -xzf ../dynamis.tar.gz"
+```
+
+The same three commands deliver an update; a `.env` on the server is left alone.
+
+## 2. Start it
+
+On the server, in `~/dynamis`, pick one:
+
+**Private** (reachable only from the server itself):
+
+```bash
+docker compose up -d --build
+```
+
+View it from your PC with `ssh -L 8080:127.0.0.1:8080 user@server` and http://localhost:8080.
+
+**Public, plain HTTP on the IP** (open TCP 80 in the provider's firewall):
+
+```bash
+docker compose -f compose.yaml -f compose.cloud.yaml up -d --build
+```
+
+**Public, HTTPS on a domain.** Create an A record (DNS only, not proxied) to the server's IP
+and open TCP 80, TCP 443 and UDP 443. Then:
+
+```bash
+cat > .env <<'EOF'
+COMPOSE_FILE=compose.yaml:compose.cloud.yaml
+DOMAIN_DIRECT=demo.example.com
+EOF
+docker compose up -d --build
+```
+
+Caddy obtains and renews the certificate. `ACME_EMAIL=you@your-domain` in `.env` is optional.
+
+## 3. Check it
+
+```bash
+docker compose ps              # api "healthy", web "Up"
+docker compose logs -f         # follow logs
+```
+
+The containers restart after a reboot as long as Docker starts at boot
+(`sudo systemctl enable docker`).
+
+## Moving the demo from the home PC
+
+- **Don't copy the home `.env`.** It selects the home overlay and holds the home's tokens.
+- **Same direct domain:** stop the home DDNS updater *before* changing the A record, or it
+  sets the record back to the home IP within 5 minutes. At home, remove the `COMPOSE_FILE`
+  line from `.env` and run `docker compose up -d --remove-orphans`.
+- **Same tunnel:** stop `cloudflared` at home *before* starting it on the server. With two
+  connectors Cloudflare splits requests between the machines, and optimizer jobs live in one
+  machine's memory. On the server, set `TUNNEL_TOKEN` and `COMPOSE_PROFILES=tunnel` in `.env`.
+- **Firewall:** ports published by Docker bypass `ufw`, so filter in the provider's firewall.
+
+---
+
+# Home PC
 
 The stack runs in Docker Desktop (WSL2 backend) on a Windows PC. There are two independent
 ingress paths into the same containers:
@@ -31,10 +115,7 @@ path A and `direct.example.com` for path B.
 ## 0. Local stack (no domain needed)
 
 ```bash
-# once: train the surrogate the API serves (the models/ folder is mounted read-only)
-.venv/bin/dynamis train --out models/surrogate.pt
-
-docker compose up -d --build
+docker compose up -d --build    # installs dependencies and trains the model in the build
 # -> http://localhost:8080   (API docs at http://localhost:8080/api/docs)
 docker compose ps            # api should be "healthy"
 docker compose logs -f api   # follow logs

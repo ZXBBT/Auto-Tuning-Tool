@@ -47,12 +47,17 @@ reachable two ways:
 Caddy (static files, reverse proxy, TLS, security headers) · Docker Compose · ingress through a **Cloudflare Tunnel**
 (outbound-only, works behind NAT) *or* **direct** via router port forwarding + dynamic DNS + Let's Encrypt.
 
+Only Docker Engine and Docker Compose are needed; the build installs every dependency and trains the model.
+It needs outbound internet, 1 GB RAM and 10 GB disk. Use an x86-64 host: ARM64 is untested for the API image.
+No `.env` is needed for the two commands below; it is only for a domain (HTTPS), the tunnel or home hosting.
+
 ```bash
-.venv/bin/dynamis train --out models/surrogate.pt   # once: the model the API serves
-docker compose up -d --build                          # -> http://localhost:8080
+docker compose up -d --build                                          # private -> http://localhost:8080
+docker compose -f compose.yaml -f compose.cloud.yaml up -d --build    # cloud server -> http://<server-ip>/
 ```
 
-Going public (domain, tunnel, port forwarding, DNS) is covered step by step in [`deploy/DEPLOY.md`](deploy/DEPLOY.md).
+Cloud servers, HTTPS and home hosting (tunnel, port forwarding, DNS) are covered step by step in
+[`deploy/DEPLOY.md`](deploy/DEPLOY.md).
 
 ## The one-paragraph idea
 
@@ -93,6 +98,10 @@ Web app in development mode (hot reload; Vite proxies `/api` to uvicorn):
 cd frontend && npm ci && npm run dev                  # -> http://localhost:5173
 ```
 
+When you add or change a runtime dependency in `pyproject.toml`, also pin it and its dependencies in
+[`deploy/requirements.txt`](deploy/requirements.txt), which the Docker build installs from. (PyTorch is
+pinned in [`deploy/api.Dockerfile`](deploy/api.Dockerfile) instead.)
+
 ## Usage
 
 After the install above, the `dynamis` CLI is available in the venv. `train`/`optimize`
@@ -100,6 +109,9 @@ import PyTorch lazily; `ingest`/`diagnose`/`add-log` don't need it.
 
 > Training/optimization currently use **simulator-generated** data (simulator-first). They
 > validate the machinery and are *not* a substitute for real-data calibration — see Status.
+
+A model trained with the CLI is for local use (CLI, uvicorn dev server). The Docker app ignores `models/`
+and serves the model trained during its own image build.
 
 ```bash
 # generate a synthetic COBB-style WOT log to try the tool

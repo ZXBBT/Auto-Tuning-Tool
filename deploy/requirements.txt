@@ -1,0 +1,54 @@
+# Exact Python dependencies of the API image (linux/amd64, Python 3.10; linux/arm64 untested).
+# torch is installed separately in deploy/api.Dockerfile, from the CPU-only wheel index.
+# When you add a dependency to pyproject.toml, pin it and its dependencies here too:
+# the image build fails if anything the package needs is missing from this file.
+annotated-doc==0.0.5
+annotated-types==0.8.0
+anyio==4.15.1
+click==8.5.0
+contourpy==1.3.2
+cycler==0.12.1
+exceptiongroup==1.3.1
+fastapi==0.161.1
+filelock==4.1.0
+fonttools==4.65.0
+fsspec==2026.9.0
+h11==0.16.0
+httptools==0.9.0
+idna==3.20
+Jinja2==3.1.6
+kiwisolver==1.5.1
+markdown-it-py==4.2.0
+MarkupSafe==3.0.4
+matplotlib==3.10.9
+mdurl==0.1.2
+mpmath==1.3.0
+networkx==3.4.2
+numpy==2.2.6
+opentelemetry-api==1.45.1
+packaging==26.3
+pandas==2.3.3
+pillow==12.3.0
+pydantic==2.14.1
+pydantic_core==2.50.1
+Pygments==2.21.0
+pyparsing==3.3.3
+python-dateutil==3.0.0
+python-dotenv==1.2.4
+python-multipart==0.0.32
+pytz==2026.5
+PyYAML==6.0.3
+rich==15.0.0
+scipy==1.15.3
+shellingham==1.5.4
+six==1.17.0
+starlette==1.7.0
+sympy==1.14.0
+typer==0.27.3
+typing-inspection==0.4.4
+typing_extensions==4.16.0
+tzdata==2026.5
+uvicorn==0.54.0
+uvloop==0.23.0
+watchfiles==1.3.0
+websockets==16.1.1
