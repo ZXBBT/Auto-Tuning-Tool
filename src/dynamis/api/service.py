@@ -14,6 +14,7 @@ import pandas as pd
 from ..config import EA888_GEN3
 from ..data import COBB_EA888, detect_wot_segments, generate_cobb_wot_log, ingest_dataframe, qa_report
 from ..data.schema import LogFrame
+from ..data.qa import data_errors
 from ..diagnostics import diagnose
 from ..model import data as domain
 from ..model.data import FEATURES, TARGETS
@@ -75,11 +76,17 @@ def parse_upload(content: bytes, filename: str, max_rows: int = 200_000) -> LogF
         raise InputError(f"could not parse CSV: {e}") from e
     if len(raw) > max_rows:
         raise InputError(f"log too long (> {max_rows} rows)")
-    lf = ingest_dataframe(raw, profile=COBB_EA888, meta={"source_path": filename})
+    try:
+        lf = ingest_dataframe(raw, profile=COBB_EA888, meta={"source_path": filename})
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise InputError("mapped CSV columns must contain numeric values") from exc
     if lf.missing:
         raise InputError(
             f"missing required channels {lf.missing}; recognised columns: {sorted(lf.df.columns)}"
         )
+    errors = data_errors(lf.df)
+    if errors:
+        raise InputError("; ".join(errors))
     return lf
 
 
@@ -92,7 +99,10 @@ def _downsample(df: pd.DataFrame, n: int) -> pd.DataFrame:
 
 def analyze_log(lf: LogFrame, octane: float = 98.0) -> dict:
     df = lf.df
-    report = diagnose(lf, octane=octane)
+    try:
+        report = diagnose(lf, octane=octane)
+    except (ArithmeticError, ValueError) as exc:
+        raise InputError("log contains invalid operating values") from exc
     segs = detect_wot_segments(df)
     wot = None
     if segs and "time_s" in df.columns:
@@ -103,6 +113,11 @@ def analyze_log(lf: LogFrame, octane: float = 98.0) -> dict:
         {
             "source": lf.meta.get("source_path"),
             "qa": qa_report(lf),
+            "stats": {
+                "peak_boost_bar": float(df["boost_kpa"].max()) / 100,
+                "knock_samples": int((df["knock_retard_deg"] > 0.5).sum())
+                if "knock_retard_deg" in df else None,
+            },
             "wot": wot,
             "wot_rpm": report.wot_rpm,
             "findings": [asdict(f) for f in report.findings],
@@ -187,8 +202,8 @@ def run_optimize(ensemble, params: dict, progress=None) -> dict:
         ensemble, rpms, charge_temp_c=params["charge_temp_c"], octane=params["octane"],
         limits=limits, baseline=BASELINE, progress=progress,
     )
-    # the table holds float32 (from torch); widen + re-round so JSON shows 1.79, not 1.7899999
-    table = res.table.astype({c: "float64" for c in res.table.select_dtypes("float32").columns}).round(3)
+    # Keep full margin precision for clients checking a non-grid floor.
+    table = res.table
     return clean(
         {
             "rows": table.to_dict(orient="records"),

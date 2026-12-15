@@ -54,3 +54,8 @@ def test_stream_is_valid_and_contains_a_wot_pull():
         for fr in batch:
             assert len(fr.data) == 8 and crc_ok(fr.frame_id, fr.data)
             assert decode(FRAMES_BY_ID[fr.frame_id], fr.data)["counter"] == tick % 16
+
+
+def test_browser_reference_vector():
+    values = dict(rpm=4200, torque_nm=-42.7, pedal_pct=50, gear=3)
+    assert encode(FRAMES_BY_ID[0x100], values, counter=15).hex() == "d60fa04155fe7d03"

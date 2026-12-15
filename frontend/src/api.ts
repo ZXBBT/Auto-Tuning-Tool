@@ -25,6 +25,7 @@ export interface Finding {
 export interface Analysis {
   source: string
   qa: { rows: number; duration_s: number; sample_rate_hz: number | null; channels_present: string[]; wot_segments: number }
+  stats: { peak_boost_bar: number; knock_samples: number | null }
   wot: { t_start: number; t_end: number } | null
   wot_rpm: Range | null
   findings: Finding[]
@@ -55,7 +56,7 @@ export interface OptimizeIn {
 
 export interface TuneRow {
   rpm: number; boost_bar: number; lambda: number; spark_deg: number; torque_nm: number
-  power_hp: number; knock_margin: number; sigma_torque: number; active_limit: string
+  power_hp: number; knock_margin: number; effective_margin: number; sigma_margin: number; sigma_torque: number; active_limit: string
 }
 
 export interface TuneResult {
@@ -125,17 +126,26 @@ export function followJob(
   onDone: (s: JobSnapshot) => void,
   onError: (msg: string) => void,
 ): () => void {
+  let closed = false
   const es = new EventSource(`/api/jobs/${id}/events`)
   es.addEventListener('progress', (e) => onProgress(JSON.parse((e as MessageEvent).data)))
-  es.addEventListener('done', (e) => { es.close(); onDone(JSON.parse((e as MessageEvent).data)) })
+  es.addEventListener('done', (e) => { closed = true; es.close(); onDone(JSON.parse((e as MessageEvent).data)) })
   es.addEventListener('error', (e) => {
     const data = (e as MessageEvent).data
-    es.close()
+    if (data) { closed = true; es.close() }
     // a server-sent "error" event carries the job; a bare one is a dropped connection
     if (data) onError(JSON.parse(data).error ?? 'job failed')
-    else api.job(id).then((s) => (s.status === 'done' ? onDone(s) : onError('connection to the server was lost')), () => onError('connection to the server was lost'))
+    else api.job(id).then((s) => {
+      if (closed) return
+      if (s.status === 'done') { es.close(); onDone(s) }
+      else if (s.status === 'error') { es.close(); onError(s.error ?? 'job failed') }
+      else if (es.readyState === EventSource.CLOSED) onError('connection to the server was lost')
+      else onProgress(s) // EventSource retries a transient disconnect.
+    }, () => {
+      if (!closed) { es.close(); onError('connection to the server was lost') }
+    })
   })
-  return () => es.close()
+  return () => { closed = true; es.close() }
 }
 
 export function telemetrySocketUrl(): string {

@@ -13,7 +13,7 @@ PSI_TO_KPA = 6.894757
 P_ATM_KPA = 101.325
 
 # units that are already canonical / dimensionless and pass through unchanged
-_PASSTHROUGH = {"rpm", "s", "deg", "degBTDC", "pct", "%", "ms", "lambda", "-", "count", "gear", "kpa_abs", "kpa_gauge", "degc"}
+_PASSTHROUGH = {"rpm", "s", "deg", "degbtdc", "pct", "%", "ms", "lambda", "-", "count", "gear", "kpa_abs", "kpa_gauge", "degc"}
 
 
 def to_canonical(series: pd.Series, source_unit: str) -> pd.Series:

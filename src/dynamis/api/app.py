@@ -30,9 +30,10 @@ from functools import lru_cache
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from .. import __version__
 from ..config import EA888_GEN3
@@ -64,7 +65,11 @@ class Settings:
 
 
 # ------------------------------ request bodies ------------------------------
-class PredictIn(BaseModel):
+class RequestBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+
+
+class PredictIn(RequestBody):
     rpm: float = Field(5000, ge=domain.RPM[0], le=domain.RPM[1])
     boost_bar: float = Field(1.5, ge=domain.BOOST_BAR[0], le=domain.BOOST_BAR[1])
     lam: float = Field(0.85, ge=domain.LAM[0], le=domain.LAM[1])
@@ -76,7 +81,7 @@ class PredictIn(BaseModel):
 _DEFAULT_LIMITS = SafetyLimits()
 
 
-class OptimizeIn(BaseModel):
+class OptimizeIn(RequestBody):
     octane: float = Field(98.0, ge=domain.OCTANE[0], le=domain.OCTANE[1])
     charge_temp_c: float = Field(50.0, ge=domain.CHARGE_C[0], le=domain.CHARGE_C[1])
     boost_max_bar: float = Field(_DEFAULT_LIMITS.boost_max_bar, ge=0.5, le=domain.BOOST_BAR[1])
@@ -95,7 +100,10 @@ def load_or_train(settings: Settings):
 
     if settings.model_path.exists():
         log.info("loading surrogate ensemble from %s", settings.model_path)
-        return DeepEnsemble.load(str(settings.model_path), device=settings.device)
+        model = DeepEnsemble.load(str(settings.model_path), device=settings.device)
+        if model.features != list(domain.FEATURES) or model.targets != list(domain.TARGETS):
+            raise ValueError("model features or targets do not match the API schema")
+        return model
     log.warning("%s not found; training a quick ensemble (k=3, n=1500)", settings.model_path)
     ens = DeepEnsemble(k=3, device=settings.device).fit(make_dataset(n=1500), epochs=500)
     try:
@@ -131,8 +139,10 @@ def create_app(settings: Settings | None = None, ensemble=None) -> FastAPI:
         state["jobs"] = JobManager(initializer=lambda: torch.set_num_threads(settings.torch_threads))
         state["cycle"] = await asyncio.to_thread(build_cycle)
         log.info("ready")
-        yield
-        state["jobs"].shutdown()
+        try:
+            yield
+        finally:
+            state["jobs"].shutdown()
 
     app = FastAPI(title="Dynamis API", version=__version__, lifespan=lifespan, docs_url="/api/docs",
                   openapi_url="/api/openapi.json", redoc_url=None)
@@ -147,6 +157,12 @@ def create_app(settings: Settings | None = None, ensemble=None) -> FastAPI:
         if state["ensemble"] is None:
             raise HTTPException(503, "model not loaded yet")
         return state["ensemble"]
+
+    @app.exception_handler(RequestValidationError)
+    async def _validation_error(_: Request, exc: RequestValidationError):
+        # Never echo NaN, Infinity or uploaded bytes into a JSON error response.
+        detail = [{k: e[k] for k in ("loc", "msg", "type")} for e in exc.errors()]
+        return JSONResponse({"detail": detail}, status_code=422)
 
     @app.exception_handler(service.InputError)
     async def _input_error(_: Request, exc: service.InputError):
@@ -268,14 +284,25 @@ def create_app(settings: Settings | None = None, ensemble=None) -> FastAPI:
         if not ok or state["ws_clients"] >= settings.max_ws_clients:
             await ws.close(code=1013, reason="server busy, try again later")
             return
-        await ws.accept()
+        # Reserve capacity before yielding to another connection.
         state["ws_clients"] += 1
+        try:
+            await ws.accept()
+        except BaseException:
+            state["ws_clients"] -= 1
+            raise
         faults: list[str] = []
 
         async def receive():  # client commands: fault injection to demo the E2E checks
             while True:
-                msg = await ws.receive_json()
-                if msg.get("cmd") in ("corrupt", "drop") and len(faults) < 10:
+                message = await ws.receive()
+                if message["type"] == "websocket.disconnect":
+                    return
+                try:
+                    msg = json.loads(message.get("text") or "")
+                except (ValueError, RecursionError):
+                    continue
+                if isinstance(msg, dict) and msg.get("cmd") in ("corrupt", "drop") and len(faults) < 10:
                     faults.append(msg["cmd"])
 
         rx = asyncio.create_task(receive())
@@ -301,8 +328,9 @@ def create_app(settings: Settings | None = None, ensemble=None) -> FastAPI:
         except (WebSocketDisconnect, RuntimeError):
             pass
         finally:
-            rx.cancel()
             state["ws_clients"] -= 1
+            rx.cancel()
+            await asyncio.gather(rx, return_exceptions=True)
 
     if settings.static_dir:  # single-container mode: serve the built frontend too
         app.mount("/", StaticFiles(directory=settings.static_dir, html=True), name="web")

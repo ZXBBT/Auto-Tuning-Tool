@@ -77,3 +77,53 @@ def test_metadata_yaml_roundtrip(tmp_path):
     assert back.entry_id == "rt01"
     assert back.fuel.octane_ron == 98.0
     assert back.mods == ["intake", "downpipe"]
+
+
+def test_duplicate_or_invalid_id_never_overwrites(tmp_path):
+    import pytest
+    csv, root = tmp_path / "a.csv", tmp_path / "corpus"
+    generate_cobb_wot_log().to_csv(csv, index=False)
+    assert add_log(str(csv), _good_meta(), str(root)).ok
+    original = (root / "test01/log.csv").read_bytes()
+    generate_cobb_wot_log(seed=99).to_csv(csv, index=False)
+    assert not add_log(str(csv), _good_meta(), str(root), force=True).ok
+    assert (root / "test01/log.csv").read_bytes() == original
+    for key in ("", "..", "a/b", "a\\b", "."):
+        with pytest.raises(ValueError):
+            add_log(str(csv), _good_meta(key), str(root))
+
+
+def test_force_and_partial_corpus(tmp_path):
+    import pytest
+    csv, root = tmp_path / "a.csv", tmp_path / "corpus"
+    csv.write_text("Time,RPM,MAP\n0,900,14\n")
+    result = add_log(str(csv), _good_meta(), str(root), force=True)
+    assert result.ok and result.problems
+    (root / "test01/log.csv").unlink()
+    with pytest.raises(ValueError, match="missing log"):
+        load_corpus(str(root))
+    (root / "other").mkdir()
+    (root / "other/log.csv").touch()
+    with pytest.raises(ValueError, match="missing metadata"):
+        load_corpus(str(root))
+
+
+def test_bad_index_and_failed_write_leave_no_partial_entry(tmp_path, monkeypatch):
+    import pytest
+    csv, root = tmp_path / "a.csv", tmp_path / "corpus"
+    csv.write_text("Time,RPM,MAP\n0,900,14\n")
+    root.mkdir()
+    index = root / "index.yaml"
+    index.write_text("invalid: data")
+    with pytest.raises(ValueError, match="index"):
+        add_log(str(csv), _good_meta(), str(root), force=True)
+    assert index.read_text() == "invalid: data" and not (root / "test01").exists()
+    index.write_text("[]")
+
+    def fail(*args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr("pathlib.Path.replace", fail)
+    with pytest.raises(OSError, match="disk full"):
+        add_log(str(csv), _good_meta(), str(root), force=True)
+    assert index.read_text() == "[]" and list(root.iterdir()) == [index]

@@ -58,7 +58,7 @@ def detect_fueling(df: pd.DataFrame, lean_tol: float = 0.04, rich_tol: float = 0
     rpm = df["rpm"].to_numpy()
     dev = (df["lambda"] - df["lambda_target"]).to_numpy()
     out: list[Finding] = []
-    lean = dev > lean_tol
+    lean = dev > lean_tol + 1e-12
     if lean.any():
         out.append(
             Finding(
@@ -70,7 +70,7 @@ def detect_fueling(df: pd.DataFrame, lean_tol: float = 0.04, rich_tol: float = 0
                 "observed",
             )
         )
-    rich = dev < -rich_tol
+    rich = dev < -rich_tol - 1e-12
     if rich.any():
         out.append(
             Finding(

@@ -22,6 +22,17 @@ _RANGES = {
 }
 
 
+def data_errors(df: pd.DataFrame) -> list[str]:
+    """Reject ambiguous sample order and non-finite values in mapped channels."""
+    if df.empty:
+        return ["log has no samples"]
+    errors = [f"{name} contains missing or non-finite values" for name in df
+              if not np.isfinite(df[name].to_numpy(dtype=float)).all()]
+    if "time_s" in df and (df["time_s"].diff() <= 0).any():
+        errors.append("time_s must be strictly increasing")
+    return errors
+
+
 def detect_wot_segments(
     df: pd.DataFrame, pedal_thresh: float = 95.0, min_samples: int = 10, min_rpm_rise: float = 1500.0
 ) -> list[tuple[int, int]]:
@@ -31,7 +42,7 @@ def detect_wot_segments(
     Falls back to an RPM-rise heuristic if no pedal channel is present.
     """
     n = len(df)
-    if n == 0:
+    if data_errors(df) or "rpm" not in df:
         return []
     if "pedal_pct" in df.columns:
         mask = (df["pedal_pct"] >= pedal_thresh).to_numpy()
@@ -52,11 +63,11 @@ def detect_wot_segments(
         segments.append((start, n - 1))
 
     out = []
-    rpm = df["rpm"].to_numpy() if "rpm" in df.columns else None
+    rpm = df["rpm"].to_numpy()
     for a, b in segments:
         if b - a + 1 < min_samples:
             continue
-        if rpm is not None and (rpm[b] - rpm[a]) < min_rpm_rise:
+        if (rpm[b] - rpm[a]) < min_rpm_rise:
             continue
         out.append((a, b))
     return out
@@ -77,7 +88,8 @@ def qa_report(lf: LogFrame) -> dict:
     df = lf.df
     n = len(df)
     duration = float(df["time_s"].iloc[-1] - df["time_s"].iloc[0]) if "time_s" in df and n > 1 else 0.0
-    rate = (n - 1) / duration if duration > 0 else float("nan")
+    errors = data_errors(df)
+    rate = (n - 1) / duration if duration > 0 and not errors else None
     wot = detect_wot_segments(df)
     wot_rpm = None
     if wot and "rpm" in df.columns:
@@ -85,8 +97,9 @@ def qa_report(lf: LogFrame) -> dict:
         wot_rpm = (float(df["rpm"].iloc[a]), float(df["rpm"].iloc[b]))
     return {
         "rows": n,
-        "duration_s": round(duration, 2),
-        "sample_rate_hz": round(rate, 1) if rate == rate else None,
+        "duration_s": round(duration, 2) if np.isfinite(duration) else None,
+        "data_errors": errors,
+        "sample_rate_hz": round(rate, 1) if rate is not None else None,
         "channels_present": sorted(df.columns),
         "channels_missing_required": sorted(REQUIRED_KEYS - set(df.columns)),
         "wot_segments": len(wot),

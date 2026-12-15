@@ -40,3 +40,22 @@ def test_add_log_via_cli(tmp_path):
     assert r.exit_code == 0
     assert "ADDED" in r.output
     assert (tmp_path / "corpus" / "cli_test" / "log.csv").exists()
+
+
+@pytest.mark.parametrize("args", [
+    ["train", "--n", "0"], ["train", "--k", "0"], ["train", "--epochs", "-1"],
+    ["optimize", "--boost-max", "-1"], ["optimize", "--octane", "150"],
+    ["ingest", "not-a-log.csv"], ["diagnose", "not-a-log.csv"],
+])
+def test_invalid_cli_inputs(args):
+    assert runner.invoke(app, args).exit_code == 2
+
+
+def test_cli_train_and_optimize(tmp_path, monkeypatch):
+    pytest.importorskip("torch")
+    monkeypatch.setattr("dynamis.model.surrogate.best_device", lambda: "cpu")
+    path = tmp_path / "model.pt"
+    result = runner.invoke(app, ["train", "--n", "100", "--epochs", "10", "--k", "1", "--out", str(path)])
+    assert result.exit_code == 0 and path.is_file(), result.output
+    result = runner.invoke(app, ["optimize", "--model", str(path), "--knock-margin", "0"])
+    assert result.exit_code == 0 and "loaded" in result.output and "peak" in result.output, result.output

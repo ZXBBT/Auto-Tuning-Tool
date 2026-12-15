@@ -28,11 +28,14 @@ def test_respects_box_constraints(ensemble):
     assert (t["spark_deg"] <= lim.spark_max + 0.1).all()
 
 
-def test_knock_margin_constraint_satisfied(ensemble):
-    lim = SafetyLimits(knock_margin_min=0.10, sigma_k=0.0)
+@pytest.mark.parametrize("k", [0.0, 1.0, 3.0])
+def test_knock_margin_constraint_satisfied(ensemble, k):
+    lim = SafetyLimits(knock_margin_min=0.10, sigma_k=k)
     res = optimize_sweep(ensemble, [4000, 5500, 6500], limits=lim, steps=500)
-    # soft constraint -> allow a small tolerance
-    assert res.table["knock_margin"].min() >= lim.knock_margin_min - 0.03
+    assert (res.table["effective_margin"] >= lim.knock_margin_min).all()
+    assert res.table["effective_margin"].to_numpy() == pytest.approx(
+        (res.table["knock_margin"] - k * res.table["sigma_margin"]).to_numpy(), abs=1e-6
+    )
 
 
 def test_optimizer_beats_baseline(ensemble):

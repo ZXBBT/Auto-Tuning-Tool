@@ -84,14 +84,20 @@ targets **steady-state peak power** on **VAG EA888 (MK7 GTI/Golf R)**.
 [CI](.github/workflows/ci.yml) runs three parallel checks on GitHub-hosted Ubuntu 24.04
 runners for branch pushes and pull requests.
 
-- **Backend** runs Ruff and pytest with Python 3.10 and CPU PyTorch.
-- **Frontend** installs the locked npm dependencies, runs ESLint, type-checks and builds the app.
+- **Backend** runs Ruff and pytest with Python 3.10 and CPU PyTorch and reports line and branch coverage.
+- **Frontend** installs the locked npm dependencies, runs ESLint and Vitest, type-checks and builds the app.
 - **Docker integration** validates the Compose configurations and builds the private stack from
   source. It checks the published port, then runs [smoke tests](scripts/smoke_test.py) through
   Caddy for frontend assets, the trained model, prediction, CSV upload, optimizer progress
-  over SSE and WebSocket telemetry.
+  over SSE and WebSocket telemetry. Playwright exercises the built UI in Chromium. The job also
+  checks restart recovery and the cloud overlay over HTTP and local HTTPS using Caddy's test CA.
 
 CI uses no deployment credentials and publishes no images. The test stack runs only on the runner.
+
+For frontend unit and component tests, run `npm ci && npm test` in `frontend/`.
+To run the browser tests, install Chromium with `npx playwright install chromium` and run
+`DYNAMIS_E2E_URL=http://127.0.0.1:8080 npm run test:e2e` against a disposable stack on an
+isolated host. The tests submit optimizer jobs and upload sample data.
 
 ## Development
 
@@ -151,10 +157,19 @@ cp configs/metadata_template.yaml mylog.yaml          # fill in fuel / mods / so
 The standalone `scripts/*.py` demos (e.g. `calibrate_demo.py`, `optimize_demo.py`) remain
 for stage-by-stage exploration and also run with `PYTHONPATH=src python3 <script>`.
 
+Uploads must contain numeric, finite mapped channels and strictly increasing timestamps.
+Summary statistics use the full log even when the chart is downsampled. Corpus IDs are
+unique. `add-log --force` can bypass QA findings but cannot replace an existing entry.
+
 ## Example — optimizer output
 
-`scripts/optimize_demo.py` (surrogate trained on **simulator** data — see Status) produces
-a recommended WOT calibration across the RPM sweep (abridged):
+The optimizer re-evaluates the rounded settings for each RPM. The `knock_margin` column is
+the model mean and `sigma_margin` is the ensemble spread. The requested minimum applies to
+`effective_margin = knock_margin - sigma_k * sigma_margin`. If the bounded search cannot
+find a feasible row, the sweep fails without exporting a partial result.
+
+The table below is an abridged historical example from `scripts/optimize_demo.py` using
+simulated data. Current exports include the uncertainty columns.
 
 ```text
 === recommended WOT calibration (98 RON, 50°C charge) ===

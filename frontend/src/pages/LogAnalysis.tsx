@@ -22,13 +22,14 @@ export default function LogAnalysis() {
   useEffect(() => {
     api.samples().then((s) => {
       setSamples(s)
-      if (s.length) setSource({ kind: 'sample', id: s[0].id })
+      if (s.length) setSource((current) => current ?? { kind: 'sample', id: s[0].id })
     }, (e) => setError(String(e.message ?? e)))
   }, [])
 
   useEffect(() => {
-    if (!source) return
+    if (!source) { setBusy(false); return }
     let stale = false
+    setResult(null)
     setBusy(true)
     setError(null)
     const req = source.kind === 'sample' ? api.sampleAnalysis(source.id, octane) : api.analyzeUpload(source.file, octane)
@@ -54,16 +55,16 @@ export default function LogAnalysis() {
 
   const onFile = (file: File | undefined) => {
     if (!file) return
-    if (file.size > 5 * 1024 * 1024) { setError('File is larger than 5 MB.'); return }
+    if (file.size > 5 * 1024 * 1024) {
+      setSource(null)
+      setResult(null)
+      setError('File is larger than 5 MB.')
+      return
+    }
     setSource({ kind: 'file', file })
   }
 
-  const stats = useMemo(() => {
-    if (!result || !rows.length) return null
-    const boost = rows.map((r) => r.boost_kpa ?? 0)
-    const knockSamples = rows.filter((r) => (r.knock_max ?? 0) > 0.5).length
-    return { peakBoost: Math.max(...boost) / 100, knockSamples }
-  }, [result, rows])
+  const stats = result?.stats
 
   const wot = result?.wot
   const shade = wot ? <ReferenceArea x1={wot.t_start} x2={wot.t_end} fill="var(--accent)" fillOpacity={0.06} ifOverflow="extendDomain" /> : null
@@ -98,7 +99,7 @@ export default function LogAnalysis() {
             onDragLeave={() => setDragOver(false)}
             onDrop={(e) => { e.preventDefault(); setDragOver(false); onFile(e.dataTransfer.files[0]) }}
           >
-            <input type="file" accept=".csv,text/csv" onChange={(e) => onFile(e.target.files?.[0])} />
+            <input type="file" accept=".csv,text/csv" onChange={(e) => { onFile(e.target.files?.[0]); e.target.value = '' }} />
             <b>{source?.kind === 'file' ? source.file.name : 'Upload a COBB CSV'}</b>
             <span>Drop a file here or click to choose. Max 5 MB.</span>
           </label>
@@ -115,8 +116,8 @@ export default function LogAnalysis() {
               <div className="tiles" style={{ opacity: busy ? 0.6 : 1 }}>
                 <Tile label="WOT pull" value={result.wot_rpm ? `${Math.round(result.wot_rpm[0])}–${Math.round(result.wot_rpm[1])}` : '—'} unit="rpm"
                       note={`${result.qa.rows} rows · ${result.qa.sample_rate_hz ?? '?'} Hz`} />
-                <Tile label="Peak boost" value={stats.peakBoost.toFixed(2)} unit="bar" note="gauge pressure" />
-                <Tile label="Knock-retard samples" value={stats.knockSamples} note="> 0.5° on any cylinder" />
+                <Tile label="Peak boost" value={stats.peak_boost_bar.toFixed(2)} unit="bar" note="gauge pressure" />
+                <Tile label="Knock-retard samples" value={stats.knock_samples ?? 'N/A'} note="> 0.5° on any cylinder" />
                 <Tile label="Power left on the table" value={`~${Math.round(result.est_power_left_hp)}`} unit="hp" note="model estimate" />
               </div>
 

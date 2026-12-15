@@ -8,6 +8,7 @@ knock margin, and an (approximate) EGT. This is the v0 physics-informed forward 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from math import isfinite
 
 from ..config.engine import EngineParams
 from .airpath import air_mass_flow
@@ -65,6 +66,10 @@ def simulate_wot(
 
     If `spark_deg` is None, the model runs the best safe spark = min(MBT, knock limit).
     """
+    if not all(isfinite(v) and v > 0 for v in (op.rpm, op.p_im_pa, op.charge_temp_k, op.lam, op.octane)):
+        raise ValueError("operating conditions must be finite and positive")
+    if spark_deg is not None and not isfinite(spark_deg):
+        raise ValueError("spark must be finite")
     eta_vol = volumetric_efficiency(op.rpm, op.p_im_pa, params)
     m_dot_air, m_dot_fuel, m_dot_fuel_burn, m_air_cyl, m_fuel_burn_cyl = _per_cylinder_masses(
         op, eta_vol, params

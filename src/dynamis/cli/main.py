@@ -15,7 +15,7 @@ app = typer.Typer(help="Dynamis — physics-informed ECU calibration analysis & 
 
 
 @app.command()
-def ingest(log: Path = typer.Argument(..., help="raw log CSV")):
+def ingest(log: Path = typer.Argument(..., exists=True, dir_okay=False, help="raw log CSV")):
     """Ingest a log into the canonical schema and print a QA report."""
     from dynamis.data import COBB_EA888, load_csv, qa_report
 
@@ -25,7 +25,7 @@ def ingest(log: Path = typer.Argument(..., help="raw log CSV")):
 
 @app.command()
 def diagnose(
-    log: Path = typer.Argument(..., help="raw log CSV"),
+    log: Path = typer.Argument(..., exists=True, dir_okay=False, help="raw log CSV"),
     octane: float = typer.Option(98.0, help="fuel RON (knock model)"),
 ):
     """Diagnose a log for performance bottlenecks."""
@@ -53,8 +53,8 @@ def make_synthetic(
 
 @app.command("add-log")
 def add_log_cmd(
-    log: Path = typer.Argument(..., help="raw log CSV"),
-    metadata: Path = typer.Argument(..., help="metadata YAML (see configs/metadata_template.yaml)"),
+    log: Path = typer.Argument(..., exists=True, dir_okay=False, help="raw log CSV"),
+    metadata: Path = typer.Argument(..., exists=True, dir_okay=False, help="metadata YAML (see configs/metadata_template.yaml)"),
     corpus_dir: Path = typer.Option(Path("data/corpus")),
     force: bool = typer.Option(False, help="add even if QA finds problems"),
 ):
@@ -68,16 +68,16 @@ def add_log_cmd(
         typer.echo(f"warning: {w}")
     for p in res.problems:
         typer.echo(f"problem: {p}")
-    typer.echo("ADDED" if res.ok else "NOT ADDED (re-run with --force)")
+    typer.echo("ADDED" if res.ok else "NOT ADDED")
     raise typer.Exit(0 if res.ok else 1)
 
 
 @app.command()
 def train(
     out: Path = typer.Option(Path("models/surrogate.pt"), help="where to save the ensemble"),
-    n: int = typer.Option(3000, help="training samples"),
-    epochs: int = typer.Option(800),
-    k: int = typer.Option(5, help="ensemble size"),
+    n: int = typer.Option(3000, min=1, help="training samples"),
+    epochs: int = typer.Option(800, min=1),
+    k: int = typer.Option(5, min=1, help="ensemble size"),
 ):
     """Train the surrogate ensemble on sim data and save it."""
     from dynamis.cli.progress import Pulse
@@ -96,10 +96,10 @@ def train(
 @app.command()
 def optimize(
     model: Path = typer.Option(Path("models/surrogate.pt"), help="trained ensemble (trains a quick one if absent)"),
-    octane: float = typer.Option(98.0),
-    charge_temp: float = typer.Option(50.0, help="charge air temp [degC]"),
-    boost_max: float = typer.Option(1.8, help="boost ceiling [bar]"),
-    knock_margin: float = typer.Option(0.10, help="minimum knock margin"),
+    octane: float = typer.Option(98.0, min=91, max=104),
+    charge_temp: float = typer.Option(50.0, min=30, max=70, help="charge air temp [degC]"),
+    boost_max: float = typer.Option(1.8, min=0.3, max=2.0, help="boost ceiling [bar]"),
+    knock_margin: float = typer.Option(0.10, min=0, max=1, help="minimum knock margin"),
 ):
     """Optimize a WOT calibration (spark/boost/lambda) within the safety limits."""
     from dynamis.cli.progress import Pulse

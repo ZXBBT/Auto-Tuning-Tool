@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
 import threading
 import time
 
@@ -12,24 +13,26 @@ class TokenBucket:
     """``rate`` tokens per second, bursts up to ``burst``; one bucket per client key."""
 
     def __init__(self, rate: float, burst: int, max_clients: int = 10_000):
+        if rate <= 0 or burst < 1 or max_clients < 1:
+            raise ValueError("rate, burst and capacity must be positive")
         self.rate = rate
         self.burst = burst
         self.max_clients = max_clients
-        self._buckets: dict[str, tuple[float, float]] = {}  # key -> (tokens, last_ts)
+        self._buckets: OrderedDict[str, tuple[float, float]] = OrderedDict()  # key -> (tokens, last_ts)
         self._lock = threading.Lock()
 
     def allow(self, key: str) -> tuple[bool, float]:
         """Take one token. Returns (allowed, seconds until the next token if denied)."""
-        now = time.monotonic()
         with self._lock:
-            tokens, last = self._buckets.get(key, (float(self.burst), now))
+            now = time.monotonic()
+            if key not in self._buckets and len(self._buckets) >= self.max_clients:
+                self._buckets.popitem(last=False)
+            tokens, last = self._buckets.pop(key, (float(self.burst), now))
             tokens = min(self.burst, tokens + (now - last) * self.rate)
             if tokens >= 1.0:
                 self._buckets[key] = (tokens - 1.0, now)
                 return True, 0.0
             self._buckets[key] = (tokens, now)
-            if len(self._buckets) > self.max_clients:  # crude bound on memory
-                self._buckets.clear()
             return False, (1.0 - tokens) / self.rate
 
 

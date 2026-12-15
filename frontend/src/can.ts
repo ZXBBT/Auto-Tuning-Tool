@@ -4,6 +4,7 @@
 import type { FrameDef, SignalDef } from './api'
 
 export function hexToBytes(hex: string): Uint8Array {
+  if (!/^[a-f0-9]{16}$/i.test(hex)) throw new Error('Expected 8 CAN bytes')
   const out = new Uint8Array(hex.length / 2)
   for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.slice(2 * i, 2 * i + 2), 16)
   return out
@@ -19,6 +20,7 @@ export function crc8J1850(data: Uint8Array): number {
 }
 
 export function crcOk(frameId: number, payload: Uint8Array): boolean {
+  if (payload.length !== 8) return false
   const buf = new Uint8Array(9)
   buf[0] = frameId & 0xff
   buf[1] = (frameId >> 8) & 0xff
@@ -40,6 +42,7 @@ export function decodeSignal(sig: SignalDef, word: bigint): number {
 }
 
 export function decodeFrame(def: FrameDef, payload: Uint8Array): Record<string, number> {
+  if (payload.length !== 8) throw new Error('Expected 8 CAN bytes')
   const word = payloadWord(payload)
   const out: Record<string, number> = {}
   for (const s of def.signals) out[s.name] = decodeSignal(s, word)

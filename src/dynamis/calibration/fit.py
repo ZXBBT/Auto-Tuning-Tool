@@ -47,6 +47,14 @@ def calibrate(
     than scipy's default because some targets (e.g. knock-limited spark) come from a
     binary search and are quantized — too small a step yields a zero gradient.
     """
+    if df.empty or not free_params or not targets:
+        raise ValueError("calibration requires samples, parameters and targets")
+    if len(set(free_params)) != len(free_params) or not len(free_params) == len(init) == len(bounds):
+        raise ValueError("expected distinct parameters with matching initial values and bounds")
+    if len(df) * len(targets) < len(free_params):
+        raise ValueError("too few observations for the requested parameters")
+    if any(t not in df for t in targets) or not np.isfinite(df[targets].to_numpy(dtype=float)).all():
+        raise ValueError("calibration targets must be present and finite")
     obs = {t: df[t].to_numpy(dtype=float) for t in targets}
     scale = {t: (np.std(obs[t]) or 1.0) for t in targets}
 

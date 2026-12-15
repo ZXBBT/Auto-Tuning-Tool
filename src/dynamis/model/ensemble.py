@@ -16,6 +16,8 @@ class DeepEnsemble:
     """K independently-initialized surrogates; spread of predictions = uncertainty."""
 
     def __init__(self, k: int = 5, features=FEATURES, targets=TARGETS, hidden=(64, 64), device=None):
+        if k < 1:
+            raise ValueError("ensemble must have at least one member")
         self.k = k
         self.features = list(features)
         self.targets = list(targets)
@@ -30,6 +32,8 @@ class DeepEnsemble:
         lr: float = 1e-3,
         progress: Callable[[int, int, dict], None] | None = None,
     ) -> "DeepEnsemble":
+        if df.empty or epochs < 1 or not np.isfinite(df[self.features + self.targets].to_numpy()).all():
+            raise ValueError("training requires finite data and positive epochs")
         self.members = []
         total = self.k * epochs
         for i in range(self.k):
@@ -71,6 +75,8 @@ class DeepEnsemble:
     @classmethod
     def load(cls, path: str, device: str | None = None) -> "DeepEnsemble":
         blob = torch.load(path, map_location=device or "cpu", weights_only=False)
+        if len(blob["members"]) != blob["k"]:
+            raise ValueError("model member count mismatch")
         ens = cls(k=blob["k"], features=blob["features"], targets=blob["targets"], hidden=blob["hidden"], device=device)
         members = []
         for md in blob["members"]:

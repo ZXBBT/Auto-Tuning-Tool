@@ -115,6 +115,8 @@ def encode(frame: FrameDef, values: dict[str, float], counter: int) -> bytes:
 
 def decode(frame: FrameDef, payload: bytes) -> dict[str, float]:
     """Unpack all signals (including crc/counter) to physical values."""
+    if len(payload) != 8:
+        raise ValueError("expected an 8-byte CAN frame")
     word = int.from_bytes(payload, "little")
     return {
         sig.name: _from_raw(sig, (word >> sig.start_bit) & ((1 << sig.length) - 1))
@@ -123,7 +125,7 @@ def decode(frame: FrameDef, payload: bytes) -> dict[str, float]:
 
 
 def crc_ok(frame_id: int, payload: bytes) -> bool:
-    return payload[0] == frame_crc(frame_id, payload)
+    return len(payload) == 8 and payload[0] == frame_crc(frame_id, payload)
 
 
 def dbc_json() -> list[dict]:

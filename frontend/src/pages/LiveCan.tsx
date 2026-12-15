@@ -42,7 +42,9 @@ export default function LiveCan() {
   }, [conn])
 
   const connect = () => {
-    if (!dbc) return
+    if (!dbc || ws.current) return
+    values.current = {}
+    fpsWindow.current = []
     setError(null)
     setCloseReason(null)
     stats.current = { frames: 0, crcErrors: 0, seqGaps: 0, fps: 0 }
@@ -54,6 +56,7 @@ export default function LiveCan() {
     ws.current = sock
     sock.onopen = () => setConn('open')
     sock.onclose = (e) => {
+      ws.current = null
       setConn('closed')
       if (e.reason) setCloseReason(e.reason)
       else if (e.code !== 1000) setCloseReason(`connection closed (code ${e.code})`)
@@ -68,6 +71,7 @@ export default function LiveCan() {
       for (const f of msg.frames) {
         const def = dbc.get(f.id)
         if (!def) continue
+        if (!/^[a-f0-9]{16}$/i.test(f.data)) { st.crcErrors++; continue }
         const bytes = hexToBytes(f.data)
         st.frames++
         let status: DumpLine['status'] = 'ok'

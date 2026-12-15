@@ -19,6 +19,7 @@ export function Slider(props: {
   min: number
   max: number
   step: number
+  disabled?: boolean
   onChange: (v: number) => void
   fmt?: (v: number) => string
   hint?: string
@@ -33,6 +34,7 @@ export function Slider(props: {
       <input
         id={id}
         type="range"
+        disabled={props.disabled}
         min={props.min}
         max={props.max}
         step={props.step}

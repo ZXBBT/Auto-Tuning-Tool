@@ -24,7 +24,9 @@ def ensemble():
 
 @pytest.fixture(scope="module")
 def client(ensemble):
-    with TestClient(create_app(Settings(), ensemble=ensemble)) as c:
+    settings = Settings()
+    settings.limits["analyze"] = (30, 30)
+    with TestClient(create_app(settings, ensemble=ensemble)) as c:
         yield c
 
 
@@ -88,7 +90,8 @@ def test_optimize_job_streams_progress_then_result(client):
     result = events[-1][1]["result"]
     assert [row["rpm"] for row in result["rows"]] == [4000, 4800, 5600]
     assert len(result["baseline_power_hp"]) == 3
-    assert any(name == "progress" for name, _ in events)
+    # A client subscribing after completion receives only the terminal event.
+    assert all(name == "progress" for name, _ in events[:-1])
 
     status = client.get(f"/api/jobs/{job_id}").json()
     assert status["status"] == "done" and status["result"]["gain_hp"] == result["gain_hp"]
@@ -132,3 +135,128 @@ def test_startup_survives_unwritable_model_dir(ensemble, tmp_path, monkeypatch):
     monkeypatch.setattr(DeepEnsemble, "fit", lambda self, *a, **kw: ensemble)
     monkeypatch.setattr(DeepEnsemble, "save", read_only)
     assert load_or_train(Settings(model_path=tmp_path / "surrogate.pt")) is not None
+
+
+@pytest.mark.parametrize("content", [
+    b"", b"Time,RPM,MAP\n", b"Time,RPM,MAP\n0,bad,15\n", b"\xff\xfe",
+    b'Time,RPM,MAP\n0,4000,"15\n', b"Time,RPM,MAP\n0,inf,15\n",
+    b"Time,RPM,MAP\n0,4000,15\n0,4100,16\n",
+    b"Time,RPM,Boost,Pedal\n0,,10,100\n" + b"".join(f"{i},{3000+200*i},10,100\n".encode() for i in range(1, 10)),
+])
+def test_upload_rejects_unusable_data(client, content):
+    response = client.post("/api/logs/analyze", files={"file": ("bad.csv", content, "text/csv")})
+    assert response.status_code == 422 and response.json()["detail"]
+
+
+def test_upload_limits(ensemble):
+    from dynamis.api.service import parse_upload, InputError
+
+    row = b"Time,RPM,MAP\n0,4000,15\n"
+    with TestClient(create_app(Settings(), ensemble=ensemble)) as c:
+        for size, status in [(5 * 1024**2, 200), (5 * 1024**2 + 1, 413)]:
+            csv = row.ljust(size, b"\n")
+            assert c.post("/api/logs/analyze", files={"file": ("test.csv", csv)}).status_code == status
+    csv = b"Time,RPM,MAP\n" + b"".join(f"{i},4000,15\n".encode() for i in range(200_000))
+    assert len(parse_upload(csv, "limit.csv")) == 200_000
+    with pytest.raises(InputError, match="too long"):
+        parse_upload(csv + b"200000,4000,15\n", "limit.csv")
+
+
+def test_full_log_statistics_before_downsampling():
+    from dynamis.api.service import analyze_log, parse_upload
+
+    rows = ["Time,RPM,Boost,Pedal,KR Cyl 1"]
+    for i in range(1501):
+        rows.append(f"{i},{3000+i},{20 if i == 750 else 10},100,{2 if i == 750 else 0}")
+    result = analyze_log(parse_upload("\n".join(rows).encode(), "spike.csv"))
+    assert len(result["series"]["time_s"]) == 1500
+    assert result["stats"]["peak_boost_bar"] == pytest.approx(1.3789514)
+    assert result["stats"]["knock_samples"] == 1
+
+
+@pytest.mark.parametrize("field,lo,hi", [
+    ("rpm", 2500, 7000), ("boost_bar", 0.3, 2), ("lam", 0.78, 1),
+    ("spark_deg", 5, 26), ("octane", 91, 104), ("charge_temp_c", 30, 70),
+])
+def test_predict_domain_edges(field, lo, hi):
+    from dynamis.api.app import PredictIn
+    for bound in [lo, hi]:
+        assert getattr(PredictIn(**{field: bound}), field) == bound
+    for value in [lo - 0.001, hi + 0.001, None, "", float("inf"), float("nan"), True]:
+        with pytest.raises(ValueError):
+            PredictIn(**{field: value})
+
+
+@pytest.mark.parametrize("params", [
+    {"rpm_start": 5000, "rpm_end": 4000}, {"rpm_step": 0}, {"rpm_step": -1},
+    {"rpm_step": 1001}, {"sigma_k": 3.01}, {"sigma_k": -1}, {"boost_max": 1.5},
+    {"lam_min": 0.77}, {"octane": None}, {"knock_margin_min": 0.51},
+])
+def test_invalid_optimizer_body(client, params):
+    assert client.post("/api/optimize", json=params).status_code == 422
+
+
+def test_nonfinite_json_and_unknown_field(client):
+    for body in ('{"rpm":NaN}', '{"lam":Infinity}', '{"boost_bra":1}'):
+        response = client.post("/api/predict", content=body, headers={"Content-Type": "application/json"})
+        assert response.status_code == 422
+
+
+def test_queue_full_and_job_error(ensemble, monkeypatch):
+    import threading
+    from dynamis.api import service
+
+    started, release = threading.Event(), threading.Event()
+
+    def fail(*args):
+        started.set()
+        release.wait(5)
+        raise ValueError("no feasible result")
+
+    monkeypatch.setattr(service, "run_optimize", fail)
+    settings = Settings()
+    settings.limits["optimize"] = (1, 20)
+    with TestClient(create_app(settings, ensemble=ensemble)) as c:
+        try:
+            jobs = [c.post("/api/optimize", json={}) for _ in range(8)]
+            assert all(r.status_code == 202 for r in jobs) and started.wait(2)
+            assert c.post("/api/optimize", json={}).status_code == 429
+        finally:
+            release.set()
+        path = "/api/jobs/" + jobs[-1].json()["id"]
+        assert "event: error" in c.get(path + "/events").text
+        status = c.get(path).json()
+        assert status["status"] == "error" and status["result"] is None
+        assert "no feasible" in status["error"]
+        monkeypatch.setattr(service, "run_optimize", lambda *args: {"ok": True})
+        next_id = c.post("/api/optimize", json={}).json()["id"]
+        url = f"/api/jobs/{next_id}/events"
+        assert "event: done" in c.get(url).text
+        assert c.get(url).text.startswith("event: done")
+        assert c.get("/api/jobs/missing/events").status_code == 404
+
+
+def test_ws_capacity_drop_and_reconnect(ensemble):
+    from starlette.websockets import WebSocketDisconnect
+    path = "/api/telemetry/ws"
+    with TestClient(create_app(Settings(max_ws_clients=1), ensemble=ensemble)) as c:
+        with c.websocket_connect(path) as ws:
+            expected = len(ws.receive_json()["frames"])
+            with pytest.raises(WebSocketDisconnect):
+                with c.websocket_connect(path):
+                    pass
+            ws.send_text("invalid json")
+            ws.send_json([])
+            ws.send_json({"cmd": "drop"})
+            assert any(len(ws.receive_json()["frames"]) == expected - 1 for _ in range(12))
+        with c.websocket_connect(path) as ws:
+            assert len(ws.receive_json()["frames"]) == expected
+
+
+def test_ws_session_timeout(ensemble):
+    from starlette.websockets import WebSocketDisconnect
+    with TestClient(create_app(Settings(ws_session_s=0), ensemble=ensemble)) as c:
+        with c.websocket_connect("/api/telemetry/ws") as ws:
+            with pytest.raises(WebSocketDisconnect) as exc:
+                ws.receive_json()
+            assert exc.value.code == 1000

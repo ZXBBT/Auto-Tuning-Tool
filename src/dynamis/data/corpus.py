@@ -9,6 +9,7 @@ ones for fitting a physics model (see docs/data-feasibility.md).
 from __future__ import annotations
 
 import shutil
+import tempfile
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
@@ -136,7 +137,7 @@ class AddResult:
 
 
 def _qa_problems(qa: dict) -> list[str]:
-    problems = []
+    problems = list(qa["data_errors"])
     if qa["channels_missing_required"]:
         problems.append(f"missing required channels: {qa['channels_missing_required']}")
     if qa["wot_segments"] == 0:
@@ -154,6 +155,9 @@ def add_log(
     force: bool = False,
 ) -> AddResult:
     """Validate a real log and file it into the corpus with its metadata."""
+    if (not meta.entry_id.strip() or meta.entry_id in (".", "..")
+            or any(c in meta.entry_id for c in "/\\:\0")):
+        raise ValueError("entry_id must be a single directory name")
     lf: LogFrame = load_csv(csv_path, profile=profile)
     qa = qa_report(lf)
     problems = _qa_problems(qa)
@@ -163,12 +167,20 @@ def add_log(
         return AddResult(False, meta.entry_id, qa, problems, warnings, None)
 
     entry_dir = Path(corpus_dir) / meta.entry_id
-    entry_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copy(csv_path, entry_dir / "log.csv")
-    with open(entry_dir / "metadata.yaml", "w") as fh:
-        yaml.safe_dump(meta.to_dict(), fh, sort_keys=False)
-
-    _update_index(corpus_dir, meta, qa)
+    if entry_dir.exists() or entry_dir.is_symlink():
+        return AddResult(False, meta.entry_id, qa, ["entry_id already exists"], warnings)
+    entry_dir.mkdir(parents=True, exist_ok=False)
+    try:
+        shutil.copy(csv_path, entry_dir / "log.csv")
+        with open(entry_dir / "metadata.yaml", "w") as fh:
+            yaml.safe_dump(meta.to_dict(), fh, sort_keys=False)
+        _update_index(corpus_dir, meta, qa)
+    except Exception:
+        # Only undo files created by this call in the new, exclusive directory.
+        (entry_dir / "log.csv").unlink(missing_ok=True)
+        (entry_dir / "metadata.yaml").unlink(missing_ok=True)
+        entry_dir.rmdir()
+        raise
     return AddResult(True, meta.entry_id, qa, problems, warnings, str(entry_dir))
 
 
@@ -176,7 +188,9 @@ def _update_index(corpus_dir: str, meta: CorpusMeta, qa: dict) -> None:
     index_path = Path(corpus_dir) / "index.yaml"
     index: list = []
     if index_path.exists():
-        index = yaml.safe_load(index_path.read_text()) or []
+        index = yaml.safe_load(index_path.read_text())
+        if not isinstance(index, list) or not all(isinstance(e, dict) and "entry_id" in e for e in index):
+            raise ValueError("invalid corpus index")
     index = [e for e in index if e.get("entry_id") != meta.entry_id]
     index.append(
         {
@@ -191,8 +205,10 @@ def _update_index(corpus_dir: str, meta: CorpusMeta, qa: dict) -> None:
             "path": f"{meta.entry_id}/log.csv",
         }
     )
-    with open(index_path, "w") as fh:
-        yaml.safe_dump(index, fh, sort_keys=False)
+    with tempfile.TemporaryDirectory(dir=corpus_dir) as staging:
+        temp_path = Path(staging) / "index.yaml"
+        temp_path.write_text(yaml.safe_dump(index, sort_keys=False))
+        temp_path.replace(index_path)
 
 
 def load_corpus(corpus_dir: str = DEFAULT_CORPUS_DIR) -> list[CorpusEntry]:
@@ -200,9 +216,14 @@ def load_corpus(corpus_dir: str = DEFAULT_CORPUS_DIR) -> list[CorpusEntry]:
     if not root.exists():
         return []
     entries = []
+    for log_path in root.glob("*/log.csv"):
+        if not log_path.with_name("metadata.yaml").is_file():
+            raise ValueError(f"missing metadata for {log_path}")
     for meta_path in sorted(root.glob("*/metadata.yaml")):
         meta = CorpusMeta.from_dict(yaml.safe_load(meta_path.read_text()) or {})
         log_path = meta_path.parent / "log.csv"
-        qa = qa_report(load_csv(str(log_path))) if log_path.exists() else {}
+        if not log_path.is_file():
+            raise ValueError(f"missing log for {meta_path}")
+        qa = qa_report(load_csv(str(log_path)))
         entries.append(CorpusEntry(meta=meta, path=str(log_path), qa=qa))
     return entries

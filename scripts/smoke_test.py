@@ -65,7 +65,9 @@ def check_optimizer():
                 break
     status = api(path)
     assert status["status"] == "done", status.get("error")
-    assert b"progress" in events and events[-1] == b"done", events
+    assert events and events[-1] == b"done" and all(e == b"progress" for e in events[:-1]), events
+    assert all(r["effective_margin"] >= status["result"]["limits"]["knock_margin_min"]
+               for r in status["result"]["rows"])
     assert [row["rpm"] for row in status["result"]["rows"]] == [4000, 4800, 5600]
     print("Optimizer and SSE progress OK")
 

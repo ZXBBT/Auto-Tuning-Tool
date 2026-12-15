@@ -45,7 +45,7 @@ jobs:
         run: |
           # Fail early if optional dependencies would skip whole test modules.
           python -c "import fastapi, torch, typer"
-          python -m pytest -q -ra
+          python -m pytest -q -ra --cov=dynamis --cov-branch --cov-report=term-missing
 
   frontend:
     name: Frontend
@@ -65,6 +65,7 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
       - run: npm run lint
+      - run: npm test
       - name: Type-check and build
         run: npm run build
 
@@ -91,6 +92,33 @@ jobs:
             http://127.0.0.1:8080/api/health
       - name: Test the application through Caddy
         run: docker compose exec -T api python -u - < scripts/smoke_test.py
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22.24.0"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Test the built app in Chromium
+        working-directory: frontend
+        env:
+          DYNAMIS_E2E_URL: http://127.0.0.1:8080
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium --only-shell
+          npm run test:e2e
+      - name: Verify restart recovery and cloud HTTP and HTTPS
+        run: |
+          check_health() {
+            curl -fsS --max-time 5 --retry 15 --retry-delay 2 --retry-all-errors "$@" |
+              python -c 'import json, sys; assert json.load(sys.stdin)["model_loaded"]'
+          }
+          docker compose restart
+          check_health http://127.0.0.1:8080/api/health
+          docker compose -f compose.yaml -f compose.cloud.yaml up -d --no-build --wait --wait-timeout 180
+          check_health http://127.0.0.1/api/health
+          DOMAIN_DIRECT=localhost docker compose -f compose.yaml -f compose.cloud.yaml up -d --no-build --wait --wait-timeout 180
+          docker compose cp web:/data/caddy/pki/authorities/local/root.crt "$RUNNER_TEMP/caddy.crt"
+          check_health --cacert "$RUNNER_TEMP/caddy.crt" https://localhost/api/health
+          test "$(curl -sS -o /dev/null -w '%{http_code}' http://localhost/api/health)" = 308
       - name: Show diagnostics on failure
         if: failure()
         run: |
