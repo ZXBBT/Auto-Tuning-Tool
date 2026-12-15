@@ -79,6 +79,20 @@ targets **steady-state peak power** on **VAG EA888 (MK7 GTI/Golf R)**.
 | Platforms      | **VAG EA888 (MK7 GTI/Golf R)** — v1 target; N55 secondary           |
 | Output         | **Advisory** map-change recommendations + confidence (no auto-flash) |
 
+## Continuous integration
+
+[CI](.github/workflows/ci.yml) runs three parallel checks on GitHub-hosted Ubuntu 24.04
+runners for branch pushes and pull requests.
+
+- **Backend** runs Ruff and pytest with Python 3.10 and CPU PyTorch.
+- **Frontend** installs the locked npm dependencies, runs ESLint, type-checks and builds the app.
+- **Docker integration** validates the Compose configurations and builds the private stack from
+  source. It checks the published port, then runs [smoke tests](scripts/smoke_test.py) through
+  Caddy for frontend assets, the trained model, prediction, CSV upload, optimizer progress
+  over SSE and WebSocket telemetry.
+
+CI uses no deployment credentials and publishes no images. The test stack runs only on the runner.
+
 ## Development
 
 Python 3.10+, isolated venv. PyTorch uses the **CUDA 12.8** wheel (Blackwell / RTX 50-series; CPU-only also fine).
