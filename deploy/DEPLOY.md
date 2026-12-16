@@ -264,17 +264,16 @@ Release in the private model repository. Record the training commit, asset ID an
 
 ### Build a release in GitHub Actions
 
-In the application repository, create the `image-release` environment and restrict it to the
-`main` deployment branch. Install a GitHub App with **Contents: read** on the model repository
-only. In the environment set `DYNAMIS_MODEL_REPOSITORY` to `owner/repo`, set
-`DYNAMIS_MODEL_APP_CLIENT_ID` to the App's Client ID, and store the App key in the environment
-secret `DYNAMIS_MODEL_APP_PRIVATE_KEY`. Keep the resulting GHCR packages private. Any reader of
-the API image can extract its checkpoint.
+Run **Release Dynamis images** in the private [Dynamis models repository](https://github.com/ZXBBT/dynamis-models)
+with the full application commit. Its `model.lock.json` selects the approved model release and
+SHA-256. The private workflow uses its own repository-scoped token to read the Release attachment
+and builds both images on a disposable runner.
 
-Run **Release images** on `main` after that commit's push CI succeeds. Supply the approved asset ID
-and SHA-256. Leave **publish** unchecked for a dry run; the runner downloads, builds and starts the
-images in an isolated Compose project. With **publish** checked, the workflow publishes the tested
-API and Web images to GHCR and records their two digest references in its run summary.
+Leave **publish** unchecked to test the application commit without using production packages.
+Enable **verify_registry** to push to separate private staging packages, pull by digest and test again.
+Production publishing requires successful push CI on the specified application commit on `main`.
+The workflow records both deployment digests in the run summary after registry pull and smoke tests.
+Keep the GHCR packages private because readers of the API image can extract its checkpoint.
 The workflow never connects to a deployment host.
 
 ### Deploy and roll back on Ubuntu

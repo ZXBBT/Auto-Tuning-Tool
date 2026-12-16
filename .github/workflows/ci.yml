@@ -136,6 +136,7 @@ jobs:
           bash scripts/build_release_api.sh "$model" "$digest" "$DYNAMIS_API_IMAGE"
           actual=$(docker run --rm --entrypoint sha256sum "$DYNAMIS_API_IMAGE" /app/models/surrogate.pt)
           test "${actual%% *}" = "$digest"
+          docker compose -f compose.release.yaml -f compose.cloud.yaml config -q
           COMPOSE_PROJECT_NAME=dynamis-release-ci bash scripts/smoke_release.sh
       - name: Show diagnostics on failure
         if: failure()
