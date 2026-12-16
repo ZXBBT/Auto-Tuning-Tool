@@ -1,5 +1,5 @@
 # Cloud-server overlay: serve on the machine's own public IP.
-#   docker compose -f compose.yaml -f compose.cloud.yaml up -d --build
+#   docker compose -f compose.yaml -f compose.cloud.yaml up -d --wait
 # Without .env: plain HTTP at http://<server-ip>/
 # With DOMAIN_DIRECT in .env (DNS A record -> this server): HTTPS, certificate is automatic.
 # Not for home: compose.direct.yaml is that overlay (it also runs the dynamic-DNS updater).

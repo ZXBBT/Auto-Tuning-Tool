@@ -43,7 +43,6 @@ def test_add_log_via_cli(tmp_path):
 
 
 @pytest.mark.parametrize("args", [
-    ["train", "--n", "0"], ["train", "--k", "0"], ["train", "--epochs", "-1"],
     ["optimize", "--boost-max", "-1"], ["optimize", "--octane", "150"],
     ["ingest", "not-a-log.csv"], ["diagnose", "not-a-log.csv"],
 ])
@@ -51,11 +50,13 @@ def test_invalid_cli_inputs(args):
     assert runner.invoke(app, args).exit_code == 2
 
 
-def test_cli_train_and_optimize(tmp_path, monkeypatch):
-    pytest.importorskip("torch")
-    monkeypatch.setattr("dynamis.model.surrogate.best_device", lambda: "cpu")
-    path = tmp_path / "model.pt"
-    result = runner.invoke(app, ["train", "--n", "100", "--epochs", "10", "--k", "1", "--out", str(path)])
-    assert result.exit_code == 0 and path.is_file(), result.output
-    result = runner.invoke(app, ["optimize", "--model", str(path), "--knock-margin", "0"])
-    assert result.exit_code == 0 and "loaded" in result.output and "peak" in result.output, result.output
+def test_optimize_requires_a_checkpoint(tmp_path):
+    missing = tmp_path / "missing.pt"
+    result = runner.invoke(app, ["optimize", "--model", str(missing)])
+    assert result.exit_code == 1 and "required model not found" in result.output
+    assert not missing.exists()
+
+
+def test_train_command_has_moved_to_the_models_repository():
+    result = runner.invoke(app, ["--help"])
+    assert result.exit_code == 0 and "train" not in result.output

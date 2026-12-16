@@ -37,7 +37,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .. import __version__
 from ..config import EA888_GEN3
-from ..model import data as domain
+from .. import model_contract as domain
 from ..optimize import SafetyLimits
 from ..telemetry import build_cycle, dbc_json, frames
 from ..telemetry.stream import TICK_S
@@ -51,7 +51,6 @@ log = logging.getLogger("dynamis.api")
 @dataclass
 class Settings:
     model_path: Path = Path(os.getenv("DYNAMIS_MODEL_PATH", "models/surrogate.pt"))
-    require_model: bool = os.getenv("DYNAMIS_REQUIRE_MODEL", "0") == "1"
     device: str = os.getenv("DYNAMIS_DEVICE", "cpu")
     torch_threads: int = int(os.getenv("DYNAMIS_TORCH_THREADS", "2"))
     trust_proxy: bool = os.getenv("DYNAMIS_TRUST_PROXY", "0") == "1"
@@ -95,26 +94,9 @@ class OptimizeIn(RequestBody):
 
 
 # ---------------------------------- model ----------------------------------
-def load_or_train(settings: Settings):
-    from ..model.data import make_dataset
-    from ..model.ensemble import DeepEnsemble
-
-    if settings.model_path.exists():
-        log.info("loading surrogate ensemble from %s", settings.model_path)
-        model = DeepEnsemble.load(str(settings.model_path), device=settings.device)
-        if model.features != list(domain.FEATURES) or model.targets != list(domain.TARGETS):
-            raise ValueError("model features or targets do not match the API schema")
-        return model
-    if settings.require_model:
-        raise FileNotFoundError(f"required model not found: {settings.model_path}")
-    log.warning("%s not found; training a quick ensemble (k=3, n=1500)", settings.model_path)
-    ens = DeepEnsemble(k=3, device=settings.device).fit(make_dataset(n=1500), epochs=500)
-    try:
-        settings.model_path.parent.mkdir(parents=True, exist_ok=True)
-        ens.save(str(settings.model_path))
-    except (OSError, RuntimeError) as e:  # read-only volume is fine (torch.save raises RuntimeError for it)
-        log.warning("could not save trained model: %s", e)
-    return ens
+def load_ensemble(settings: Settings):
+    log.info("loading surrogate ensemble from %s", settings.model_path)
+    return domain.load_model(settings.model_path, settings.device)
 
 
 def warm_up(ensemble) -> None:
@@ -135,7 +117,7 @@ def create_app(settings: Settings | None = None, ensemble=None) -> FastAPI:
 
         torch.set_num_threads(settings.torch_threads)
         if state["ensemble"] is None:
-            state["ensemble"] = await asyncio.to_thread(load_or_train, settings)
+            state["ensemble"] = await asyncio.to_thread(load_ensemble, settings)
             await asyncio.to_thread(warm_up, state["ensemble"])
         # torch's intra-op thread count is per-thread state: set it on the worker too, or
         # the optimizer runs ~10x slower there from thread oversubscription

@@ -1,7 +1,6 @@
-# Dynamis demo stack.
-# Needs only Docker: dependencies and the trained model are built into the images, .env is optional.
-#   private:             docker compose up -d --build              -> http://localhost:8080
-#   cloud server:        docker compose -f compose.yaml -f compose.cloud.yaml up -d --build
+# Dynamis deployment stack. Set DYNAMIS_API_IMAGE and DYNAMIS_WEB_IMAGE to approved image references.
+#   private:             docker compose up -d --wait              -> http://localhost:8080
+#   cloud server:        docker compose -f compose.yaml -f compose.cloud.yaml up -d --wait
 #   + Cloudflare Tunnel: docker compose --profile tunnel up -d     (needs TUNNEL_TOKEN in .env)
 #   + direct ingress:    docker compose -f compose.yaml -f compose.direct.yaml up -d
 # See deploy/DEPLOY.md.
@@ -9,10 +8,7 @@ name: dynamis
 
 services:
   api:
-    build:
-      context: .
-      dockerfile: deploy/api.Dockerfile
-    image: dynamis-api
+    image: ${DYNAMIS_API_IMAGE:?set the API image reference}
     restart: unless-stopped
     environment:
       DYNAMIS_TORCH_THREADS: "2"
@@ -24,10 +20,7 @@ services:
     cpu_quota: 200000
 
   web:
-    build:
-      context: .
-      dockerfile: deploy/web.Dockerfile
-    image: dynamis-web
+    image: ${DYNAMIS_WEB_IMAGE:?set the Web image reference}
     restart: unless-stopped
     depends_on:
       api:
@@ -38,7 +31,7 @@ services:
       ACME_EMAIL_LINE: "${ACME_EMAIL:+email ${ACME_EMAIL:-}}"
     ports:
       # loopback only: the tunnel connector reaches Caddy over the Docker network instead
-      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:${DYNAMIS_HTTP_PORT:-8080}:8080"
     volumes:
       - caddy_data:/data
       - caddy_config:/config

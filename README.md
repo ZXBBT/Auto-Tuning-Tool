@@ -47,13 +47,14 @@ reachable two ways:
 Caddy (static files, reverse proxy, TLS, security headers) · Docker Compose · ingress through a **Cloudflare Tunnel**
 (outbound-only, works behind NAT) *or* **direct** via router port forwarding + dynamic DNS + Let's Encrypt.
 
-Only Docker Engine and Docker Compose are needed; the build installs every dependency and trains the model.
-It needs outbound internet, 1 GB RAM and 10 GB disk. Use an x86-64 host: ARM64 is untested for the API image.
-No `.env` is needed for the two commands below; it is only for a domain (HTTPS), the tunnel or home hosting.
+Authorized deployments run the versioned API and Web images using Docker Engine and Docker Compose.
+The API image contains the matching inference wheel and checkpoint from the private
+[Dynamis models repository](https://github.com/ZXBBT/dynamis-models). Set `DYNAMIS_API_IMAGE`
+and `DYNAMIS_WEB_IMAGE` to the approved image digests and sign in to GHCR with pull access.
 
 ```bash
-docker compose up -d --build                                          # private -> http://localhost:8080
-docker compose -f compose.yaml -f compose.cloud.yaml up -d --build    # cloud server -> http://<server-ip>/
+docker compose pull
+docker compose up -d --wait
 ```
 
 Cloud servers, HTTPS and home hosting (tunnel, port forwarding, DNS) are covered step by step in
@@ -87,12 +88,12 @@ runners for branch pushes and pull requests.
 - **Backend** runs Ruff and pytest with Python 3.10 and CPU PyTorch and reports line and branch coverage.
 - **Frontend** installs the locked npm dependencies, runs ESLint and Vitest, type-checks and builds the app.
 - **Docker integration** validates the Compose configurations and builds the private stack from
-  source. It checks the published port, then runs [smoke tests](scripts/smoke_test.py) through
-  Caddy for frontend assets, the trained model, prediction, CSV upload, optimizer progress
+  source with a test-only predictor. It checks the published port, then runs
+  [smoke tests](scripts/smoke_test.py) through Caddy for frontend assets, prediction, CSV upload, optimizer progress
   over SSE and WebSocket telemetry. Playwright exercises the built UI in Chromium. The job also
   checks restart recovery and the cloud overlay over HTTP and local HTTPS using Caddy's test CA.
 
-CI uses no deployment credentials and publishes no images. The test stack runs only on the runner.
+Public CI uses no deployment credentials and publishes no images. The private release workflow verifies the real model and runtime on a separate runner.
 
 For frontend unit and component tests, use Node.js 22.24.0 as in CI and run
 `npm ci && npm test` in `frontend/`.
@@ -112,10 +113,12 @@ curl -fsSL https://bootstrap.pypa.io/get-pip.py | .venv/bin/python
 .venv/bin/python -m pytest -q
 ```
 
-Web app in development mode (hot reload; Vite proxies `/api` to uvicorn):
+For full API development install the approved private inference wheel and set `DYNAMIS_MODEL_PATH`
+to the matching checkpoint. The API requires both to start. Vite proxies `/api` to uvicorn.
 
 ```bash
-.venv/bin/uvicorn dynamis.api.app:create_app --factory --reload --port 8000
+.venv/bin/pip install /path/to/dynamis_model-1.0.0-py3-none-any.whl
+DYNAMIS_MODEL_PATH=/path/to/surrogate.pt .venv/bin/uvicorn dynamis.api.app:create_app --factory --reload --port 8000
 cd frontend && npm ci && npm run dev                  # -> http://localhost:5173
 ```
 
@@ -125,14 +128,13 @@ pinned in [`deploy/api.Dockerfile`](deploy/api.Dockerfile) instead.)
 
 ## Usage
 
-After the install above, the `dynamis` CLI is available in the venv. `train`/`optimize`
-import PyTorch lazily; `ingest`/`diagnose`/`add-log` don't need it.
+After installation, the CLI supports log ingestion, diagnostics, and corpus collection without
+PyTorch. `dynamis optimize` requires the approved checkpoint and inference wheel.
 
 > Training/optimization currently use **simulator-generated** data (simulator-first). They
 > validate the machinery and are *not* a substitute for real-data calibration — see Status.
 
-A model trained with the CLI is for local use (CLI, uvicorn dev server). The Docker app ignores `models/`
-and serves the model trained during its own image build.
+The private models repository owns training, generated datasets, evaluation and model releases.
 
 ```bash
 # generate a synthetic COBB-style WOT log to try the tool
@@ -143,9 +145,8 @@ and serves the model trained during its own image build.
 .venv/bin/dynamis ingest   data/synthetic/demo.csv
 .venv/bin/dynamis diagnose data/synthetic/demo.csv
 
-# train the surrogate once (saved), then optimize a tune from it
-.venv/bin/dynamis train    --out models/surrogate.pt
-.venv/bin/dynamis optimize --model models/surrogate.pt --boost-max 1.8 --knock-margin 0.10
+# optimize using the approved checkpoint and installed matching inference wheel
+.venv/bin/dynamis optimize --model /path/to/surrogate.pt --boost-max 1.8 --knock-margin 0.10
 
 # add a real log to the curated corpus
 cp configs/metadata_template.yaml mylog.yaml          # fill in fuel / mods / source
@@ -155,7 +156,7 @@ cp configs/metadata_template.yaml mylog.yaml          # fill in fuel / mods / so
 .venv/bin/python -m pytest -q                         # tests
 ```
 
-The standalone `scripts/*.py` demos (e.g. `calibrate_demo.py`, `optimize_demo.py`) remain
+The standalone `scripts/*.py` demos (e.g. `sanity_mvem.py` and `diagnose_demo.py`) remain
 for stage-by-stage exploration and also run with `PYTHONPATH=src python3 <script>`.
 
 Uploads must contain numeric, finite mapped channels and strictly increasing timestamps.
@@ -169,7 +170,7 @@ the model mean and `sigma_margin` is the ensemble spread. The requested minimum 
 `effective_margin = knock_margin - sigma_k * sigma_margin`. If the bounded search cannot
 find a feasible row, the sweep fails without exporting a partial result.
 
-The table below is an abridged historical example from `scripts/optimize_demo.py` using
+The table below is an abridged historical example from an earlier optimizer run using
 simulated data. Current exports include the uncertainty columns.
 
 ```text

@@ -6,14 +6,13 @@ import pytest
 
 pytest.importorskip("torch")
 
-from dynamis.model.data import make_dataset  # noqa: E402
-from dynamis.model.ensemble import DeepEnsemble  # noqa: E402
+from model_stub import PredictorStub  # noqa: E402
 from dynamis.optimize import SafetyLimits, optimize_sweep  # noqa: E402
 
 
 @pytest.fixture(scope="module")
 def ensemble():
-    return DeepEnsemble(k=3, hidden=(48, 48)).fit(make_dataset(n=600, seed=0), epochs=400)
+    return PredictorStub()
 
 
 def test_respects_box_constraints(ensemble):

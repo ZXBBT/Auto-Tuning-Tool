@@ -1,5 +1,5 @@
 # Dynamis API: FastAPI + the physics/ML pipeline, CPU-only PyTorch.
-# The default demo target trains a simulator model. Release builds reuse the runtime target.
+# The runtime image provides the application and dependencies for the release image.
 # No BuildKit-only syntax, so it also builds where the buildx plugin is absent.
 FROM python:3.10.22-slim-trixie AS base
 
@@ -36,11 +36,3 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \
 
 # one worker on purpose: jobs, rate-limit buckets and the model live in process memory
 CMD ["uvicorn", "dynamis.api.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--no-server-header"]
-
-# Public self-hosting keeps the simulator model available without private credentials.
-FROM runtime AS demo-model
-USER root
-RUN OMP_NUM_THREADS=1 dynamis train --out /model/surrogate.pt
-
-FROM runtime AS demo
-COPY --from=demo-model /model/surrogate.pt /app/models/surrogate.pt

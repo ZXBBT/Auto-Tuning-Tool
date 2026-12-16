@@ -1,7 +1,8 @@
 # Deploying the Dynamis demo
 
-The images are self-contained: dependencies are installed and the surrogate is trained during
-`docker compose build`. A host needs only Docker Engine and Docker Compose.
+The private API image packages the inference wheel and checkpoint. Deployment hosts need Docker
+Engine, Docker Compose, and pull access to the approved GHCR images. The training data and
+workflow are maintained in [Dynamis models](https://github.com/ZXBBT/dynamis-models).
 
 - [Cloud server](#cloud-server): a new Linux machine with a public IP.
 - [Home PC](#home-pc): behind a router, through a tunnel or port forwarding.
@@ -15,18 +16,15 @@ internet for the build.
 The first build takes a few minutes. If your user isn't in the `docker` group, prefix the
 `docker` commands with `sudo`.
 
-## 1. Copy the source
+## 1. Prepare the release
 
-Only committed files are deployed. No `models/`, `.venv`, `node_modules` or `.env` is needed.
-From your PC (bash or PowerShell), with `user@server` replaced:
+Copy `compose.yaml` and `compose.cloud.yaml` from the matching application revision.
+Sign in to GHCR with access to the private packages and set the approved API and Web
+image digests in `.env` as `DYNAMIS_API_IMAGE` and `DYNAMIS_WEB_IMAGE`.
 
 ```bash
-git -c core.autocrlf=false archive --format=tar.gz -o ../dynamis.tar.gz HEAD
-scp ../dynamis.tar.gz user@server:dynamis.tar.gz
-ssh user@server "mkdir -p dynamis && cd dynamis && rm -rf src frontend deploy && tar -xzf ../dynamis.tar.gz"
+docker compose pull
 ```
-
-The same three commands deliver an update; a `.env` on the server is left alone.
 
 ## 2. Start it
 
@@ -35,7 +33,7 @@ On the server, in `~/dynamis`, pick one:
 **Private** (reachable only from the server itself):
 
 ```bash
-docker compose up -d --build
+docker compose up -d --wait
 ```
 
 View it from your PC with `ssh -L 8080:127.0.0.1:8080 user@server` and http://localhost:8080.
@@ -43,18 +41,18 @@ View it from your PC with `ssh -L 8080:127.0.0.1:8080 user@server` and http://lo
 **Public, plain HTTP on the IP** (open TCP 80 in the provider's firewall):
 
 ```bash
-docker compose -f compose.yaml -f compose.cloud.yaml up -d --build
+docker compose -f compose.yaml -f compose.cloud.yaml up -d --wait
 ```
 
 **Public, HTTPS on a domain.** Create an A record (DNS only, not proxied) to the server's IP
 and open TCP 80, TCP 443 and UDP 443. Then:
 
 ```bash
-cat > .env <<'EOF'
+cat >> .env <<'EOF'
 COMPOSE_FILE=compose.yaml:compose.cloud.yaml
 DOMAIN_DIRECT=demo.example.com
 EOF
-docker compose up -d --build
+docker compose up -d --wait
 ```
 
 Caddy obtains and renews the certificate. `ACME_EMAIL=you@your-domain` in `.env` is optional.
@@ -115,7 +113,8 @@ path A and `direct.example.com` for path B.
 ## 0. Local stack (no domain needed)
 
 ```bash
-docker compose up -d --build    # installs dependencies and trains the model in the build
+docker compose pull
+docker compose up -d --wait    # use the approved images from .env
 # -> http://localhost:8080   (API docs at http://localhost:8080/api/docs)
 docker compose ps            # api should be "healthy"
 docker compose logs -f api   # follow logs
@@ -243,7 +242,7 @@ updater. Then remove the router's port forwards.
 - **`error getting credentials` on `docker pull`/`build` inside WSL.** Docker Desktop's
   credential helper (`credsStore: desktop.exe` in `~/.docker/config.json`) sometimes fails
   from WSL. Public images don't need credentials, so pointing Docker at an empty config for
-  the command works around it: `DOCKER_CONFIG=$(mktemp -d) docker compose build`.
+  the command works around it for public base images. To pull private release images, use a Docker config authenticated to GHCR.
 - **Optimizer feels slow.** It's CPU-only in the container and should take about 4 s. Check
   `docker stats`. The API is capped at 2 CPUs.
 - **Let's Encrypt fails on path B.** Port 80 isn't reaching Caddy (check the forward and the
@@ -252,21 +251,19 @@ updater. Then remove the router's port forwards.
 
 ## Release images with a private model
 
-This is the image-only deployment path. The public source build above still uses a simulator model.
+Release builds use the approved wheel and checkpoint. Public source builds provide the application runtime used by CI.
 
 ### Publish a model
 
-Train independently of the API image. In a clean development environment with the project's
-ML dependencies installed, run `OMP_NUM_THREADS=1 dynamis train --out /tmp/surrogate.pt` for the
-simulator baseline. Validate the checkpoint against the application and attach it to a versioned
-Release in the private model repository. Record the training commit, asset ID and output of
-`sha256sum /tmp/surrogate.pt`. Advance the approved asset only when you want to change the deployed model.
+Use **Train simulator model** in the private models repository. The job prepares the dataset,
+trains and evaluates the checkpoint, builds the inference wheel, and saves artifacts to a draft
+Release. After review, publish the Release and approve the pair in the private model lock.
 
 ### Build a release in GitHub Actions
 
 Run **Release Dynamis images** in the private [Dynamis models repository](https://github.com/ZXBBT/dynamis-models)
 with the full application commit. Its `model.lock.json` selects the approved model release and
-SHA-256. The private workflow uses its own repository-scoped token to read the Release attachment
+SHA-256 values for the checkpoint and inference wheel. The workflow reads both Release attachments
 and builds both images on a disposable runner.
 
 Leave **publish** unchecked to test the application commit without using production packages.

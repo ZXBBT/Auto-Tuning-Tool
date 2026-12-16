@@ -75,6 +75,9 @@ jobs:
     timeout-minutes: 25
     env:
       COMPOSE_PROJECT_NAME: dynamis-ci
+      COMPOSE_FILE: compose.yaml:tests/compose.ci.yaml
+      DYNAMIS_API_IMAGE: dynamis-test-api:ci
+      DYNAMIS_WEB_IMAGE: dynamis-test-web:ci
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -84,8 +87,22 @@ jobs:
           docker compose config -q
           docker compose -f compose.yaml -f compose.cloud.yaml config -q
           docker compose -f compose.yaml -f compose.direct.yaml config -q
-      - name: Build and start the private stack
-        run: docker compose up -d --build --wait --wait-timeout 180
+          docker compose -f compose.release.yaml -f compose.cloud.yaml config -q
+      - name: Build the app and confirm the base image requires a checkpoint
+        run: |
+          docker build -f deploy/api.Dockerfile -t "$DYNAMIS_API_IMAGE" .
+          docker build -f deploy/web.Dockerfile -t "$DYNAMIS_WEB_IMAGE" .
+          docker run --rm --entrypoint python "$DYNAMIS_API_IMAGE" -c '
+          from dynamis.api.app import Settings, load_ensemble
+          try:
+              load_ensemble(Settings())
+          except FileNotFoundError:
+              pass
+          else:
+              raise AssertionError("public image unexpectedly shipped a model")
+          '
+      - name: Start the isolated stack with the test predictor
+        run: docker compose up -d --no-build --wait --wait-timeout 180
       - name: Wait for Caddy on the published port
         run: |
           curl -fsS --max-time 5 --retry 10 --retry-delay 2 --retry-all-errors \
@@ -113,31 +130,12 @@ jobs:
           }
           docker compose restart
           check_health http://127.0.0.1:8080/api/health
-          docker compose -f compose.yaml -f compose.cloud.yaml up -d --no-build --wait --wait-timeout 180
+          COMPOSE_FILE="$COMPOSE_FILE:compose.cloud.yaml" docker compose up -d --no-build --wait --wait-timeout 180
           check_health http://127.0.0.1/api/health
-          DOMAIN_DIRECT=localhost docker compose -f compose.yaml -f compose.cloud.yaml up -d --no-build --wait --wait-timeout 180
+          DOMAIN_DIRECT=localhost COMPOSE_FILE="$COMPOSE_FILE:compose.cloud.yaml" docker compose up -d --no-build --wait --wait-timeout 180
           docker compose cp web:/data/caddy/pki/authorities/local/root.crt "$RUNNER_TEMP/caddy.crt"
           check_health --cacert "$RUNNER_TEMP/caddy.crt" https://localhost/api/health
           test "$(curl -sS -o /dev/null -w '%{http_code}' http://localhost/api/health)" = 308
-      - name: Build and verify the production image with an isolated model artifact
-        env:
-          DYNAMIS_API_IMAGE: dynamis-release-api:ci
-          DYNAMIS_WEB_IMAGE: dynamis-web:latest
-          DYNAMIS_HTTP_PORT: "18080"
-        run: |
-          model="$RUNNER_TEMP/surrogate.pt"
-          docker compose cp api:/app/models/surrogate.pt "$model"
-          chmod 0644 "$model"
-          digest=$(sha256sum "$model" | cut -d ' ' -f 1)
-          if bash scripts/build_release_api.sh "$model" "$(printf '%064d' 0)" "$DYNAMIS_API_IMAGE"; then
-            echo "::error::The release build accepted a model with a wrong SHA-256"
-            exit 1
-          fi
-          bash scripts/build_release_api.sh "$model" "$digest" "$DYNAMIS_API_IMAGE"
-          actual=$(docker run --rm --entrypoint sha256sum "$DYNAMIS_API_IMAGE" /app/models/surrogate.pt)
-          test "${actual%% *}" = "$digest"
-          docker compose -f compose.release.yaml -f compose.cloud.yaml config -q
-          COMPOSE_PROJECT_NAME=dynamis-release-ci bash scripts/smoke_release.sh
       - name: Show diagnostics on failure
         if: failure()
         run: |

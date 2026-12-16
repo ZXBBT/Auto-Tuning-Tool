@@ -16,8 +16,8 @@ from ..data import COBB_EA888, detect_wot_segments, generate_cobb_wot_log, inges
 from ..data.schema import LogFrame
 from ..data.qa import data_errors
 from ..diagnostics import diagnose
-from ..model import data as domain
-from ..model.data import FEATURES, TARGETS
+from .. import model_contract as domain
+from ..model_contract import FEATURES, TARGETS
 from ..optimize import SafetyLimits, optimize_sweep
 from ..physics import OperatingPoint, simulate_wot
 from ..physics.constants import P_ATM, WATT_PER_HP

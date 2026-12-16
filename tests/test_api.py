@@ -12,14 +12,13 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from dynamis.api import Settings, create_app  # noqa: E402
 from dynamis.data import generate_cobb_wot_log  # noqa: E402
-from dynamis.model.data import make_dataset  # noqa: E402
-from dynamis.model.ensemble import DeepEnsemble  # noqa: E402
+from model_stub import PredictorStub  # noqa: E402
 from dynamis.telemetry import FRAMES_BY_ID, crc_ok, decode  # noqa: E402
 
 
 @pytest.fixture(scope="module")
 def ensemble():
-    return DeepEnsemble(k=2, hidden=(32, 32), device="cpu").fit(make_dataset(n=400, seed=0), epochs=200)
+    return PredictorStub()
 
 
 @pytest.fixture(scope="module")
@@ -124,17 +123,7 @@ def test_rate_limit_returns_429(ensemble):
     assert codes == [200, 200, 429]
 
 
-def test_startup_survives_unwritable_model_dir(ensemble, tmp_path, monkeypatch):
-    """torch.save reports a read-only volume as RuntimeError, not OSError."""
-    from dynamis.api.app import load_or_train
 
-    def read_only(self, path):
-        raise RuntimeError("open file failed with strerror: Read-only file system")
-
-    monkeypatch.setattr("dynamis.model.data.make_dataset", lambda **kw: None)
-    monkeypatch.setattr(DeepEnsemble, "fit", lambda self, *a, **kw: ensemble)
-    monkeypatch.setattr(DeepEnsemble, "save", read_only)
-    assert load_or_train(Settings(model_path=tmp_path / "surrogate.pt")) is not None
 
 
 @pytest.mark.parametrize("content", [
@@ -317,14 +306,10 @@ def test_websocket_failed_accept_releases_capacity():
     asyncio.run(exercise())
 
 
-def test_missing_model_fails_without_training_in_release_mode(tmp_path, monkeypatch):
-    from dynamis.api.app import load_or_train
+def test_missing_model_fails_without_training(tmp_path):
+    from dynamis.api.app import load_ensemble
 
-    def unexpected_training(*args, **kwargs):
-        pytest.fail("production must not train a fallback model")
-
-    monkeypatch.setattr("dynamis.model.data.make_dataset", unexpected_training)
     model = tmp_path / "missing.pt"
     with pytest.raises(FileNotFoundError, match="required model"):
-        load_or_train(Settings(model_path=model, require_model=True))
+        load_ensemble(Settings(model_path=model))
     assert not model.exists()

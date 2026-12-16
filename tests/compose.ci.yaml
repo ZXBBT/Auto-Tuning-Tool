@@ -1,0 +1,6 @@
+# Only the public CI runner uses this predictor stub.
+services:
+  api:
+    volumes:
+      - ./tests/model_stub.py:/ci/model_stub.py:ro
+    command: ["uvicorn", "--app-dir", "/ci", "model_stub:create_test_app", "--factory", "--host", "0.0.0.0", "--port", "8000"]

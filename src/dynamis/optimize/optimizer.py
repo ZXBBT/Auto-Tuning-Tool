@@ -16,7 +16,7 @@ import numpy as np
 import pandas as pd
 import torch
 
-from ..model.data import BOOST_BAR, CHARGE_C, LAM, OCTANE, RPM, SPARK, TARGETS
+from ..model_contract import BOOST_BAR, CHARGE_C, LAM, OCTANE, RPM, SPARK, TARGETS
 from ..physics.constants import P_ATM, WATT_PER_HP
 from .constraints import SafetyLimits
 

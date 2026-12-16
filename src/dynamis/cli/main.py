@@ -1,6 +1,6 @@
 """Dynamis CLI — ties the pipeline together.
 
-torch is imported lazily inside `train`/`optimize`, so `ingest`, `diagnose`,
+torch is imported lazily inside `optimize`, so `ingest`, `diagnose`,
 `make-synthetic`, and `add-log` work without PyTorch installed.
 """
 
@@ -73,29 +73,8 @@ def add_log_cmd(
 
 
 @app.command()
-def train(
-    out: Path = typer.Option(Path("models/surrogate.pt"), help="where to save the ensemble"),
-    n: int = typer.Option(3000, min=1, help="training samples"),
-    epochs: int = typer.Option(800, min=1),
-    k: int = typer.Option(5, min=1, help="ensemble size"),
-):
-    """Train the surrogate ensemble on sim data and save it."""
-    from dynamis.cli.progress import Pulse
-    from dynamis.model.data import make_dataset
-    from dynamis.model.ensemble import DeepEnsemble
-    from dynamis.model.surrogate import best_device
-
-    typer.echo(f"device: {best_device()}; training k={k} on {n} sim samples...")
-    df = make_dataset(n=n, progress=Pulse("  sim data"))
-    ens = DeepEnsemble(k=k).fit(df, epochs=epochs, progress=Pulse("  training "))
-    out.parent.mkdir(parents=True, exist_ok=True)
-    ens.save(str(out))
-    typer.echo(f"saved {out}")
-
-
-@app.command()
 def optimize(
-    model: Path = typer.Option(Path("models/surrogate.pt"), help="trained ensemble (trains a quick one if absent)"),
+    model: Path = typer.Option(Path("models/surrogate.pt"), help="checkpoint from the private model release"),
     octane: float = typer.Option(98.0, min=91, max=104),
     charge_temp: float = typer.Option(50.0, min=30, max=70, help="charge air temp [degC]"),
     boost_max: float = typer.Option(1.8, min=0.3, max=2.0, help="boost ceiling [bar]"),
@@ -103,17 +82,15 @@ def optimize(
 ):
     """Optimize a WOT calibration (spark/boost/lambda) within the safety limits."""
     from dynamis.cli.progress import Pulse
-    from dynamis.model.data import make_dataset
-    from dynamis.model.ensemble import DeepEnsemble
+    from dynamis.model_contract import load_model
     from dynamis.optimize import SafetyLimits, optimize_sweep
 
-    if model.exists():
-        ens = DeepEnsemble.load(str(model))
-        typer.echo(f"loaded {model}")
-    else:
-        typer.echo(f"{model} not found; training a quick surrogate (run `dynamis train` to persist one)...")
-        df = make_dataset(n=1500, progress=Pulse("  sim data"))
-        ens = DeepEnsemble(k=3).fit(df, epochs=500, progress=Pulse("  training "))
+    try:
+        ens = load_model(model, "cpu")
+    except (OSError, RuntimeError, ValueError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(f"loaded {model}")
 
     limits = SafetyLimits(knock_margin_min=knock_margin, boost_max_bar=boost_max)
     res = optimize_sweep(

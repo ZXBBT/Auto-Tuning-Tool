@@ -1,7 +1,6 @@
 """Run inside the API container against Caddy on the isolated CI Compose network."""
 
 import json
-import os
 import re
 import time
 from urllib.request import Request, urlopen
@@ -30,15 +29,10 @@ def check_web():
         with urlopen(BASE + path, timeout=10) as response:
             assert response.headers.get_content_type() != "text/html" and response.read(1), path
     assert api("health")["model_loaded"]
-    members = api("meta")["model"]["members"]
-    if os.environ.get("DYNAMIS_REQUIRE_MODEL") == "1":
-        assert members >= 1
-    else:
-        # The public build must use its five-member baked model.
-        assert members == 5
+    assert api("meta")["model"]["members"] >= 1
     prediction = api("predict", {})
     assert prediction["surrogate"]["torque_nm"] > 0 and prediction["physics"]["torque_nm"] > 0
-    print("Frontend assets, baked model and prediction OK")
+    print("Frontend assets and prediction OK")
 
 
 def check_upload():
