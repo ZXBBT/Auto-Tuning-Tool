@@ -119,6 +119,24 @@ jobs:
           docker compose cp web:/data/caddy/pki/authorities/local/root.crt "$RUNNER_TEMP/caddy.crt"
           check_health --cacert "$RUNNER_TEMP/caddy.crt" https://localhost/api/health
           test "$(curl -sS -o /dev/null -w '%{http_code}' http://localhost/api/health)" = 308
+      - name: Build and verify the production image with an isolated model artifact
+        env:
+          DYNAMIS_API_IMAGE: dynamis-release-api:ci
+          DYNAMIS_WEB_IMAGE: dynamis-web:latest
+          DYNAMIS_HTTP_PORT: "18080"
+        run: |
+          model="$RUNNER_TEMP/surrogate.pt"
+          docker compose cp api:/app/models/surrogate.pt "$model"
+          chmod 0644 "$model"
+          digest=$(sha256sum "$model" | cut -d ' ' -f 1)
+          if bash scripts/build_release_api.sh "$model" "$(printf '%064d' 0)" "$DYNAMIS_API_IMAGE"; then
+            echo "::error::The release build accepted a model with a wrong SHA-256"
+            exit 1
+          fi
+          bash scripts/build_release_api.sh "$model" "$digest" "$DYNAMIS_API_IMAGE"
+          actual=$(docker run --rm --entrypoint sha256sum "$DYNAMIS_API_IMAGE" /app/models/surrogate.pt)
+          test "${actual%% *}" = "$digest"
+          COMPOSE_PROJECT_NAME=dynamis-release-ci bash scripts/smoke_release.sh
       - name: Show diagnostics on failure
         if: failure()
         run: |

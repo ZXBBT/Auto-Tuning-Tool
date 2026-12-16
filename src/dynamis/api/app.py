@@ -51,6 +51,7 @@ log = logging.getLogger("dynamis.api")
 @dataclass
 class Settings:
     model_path: Path = Path(os.getenv("DYNAMIS_MODEL_PATH", "models/surrogate.pt"))
+    require_model: bool = os.getenv("DYNAMIS_REQUIRE_MODEL", "0") == "1"
     device: str = os.getenv("DYNAMIS_DEVICE", "cpu")
     torch_threads: int = int(os.getenv("DYNAMIS_TORCH_THREADS", "2"))
     trust_proxy: bool = os.getenv("DYNAMIS_TRUST_PROXY", "0") == "1"
@@ -104,6 +105,8 @@ def load_or_train(settings: Settings):
         if model.features != list(domain.FEATURES) or model.targets != list(domain.TARGETS):
             raise ValueError("model features or targets do not match the API schema")
         return model
+    if settings.require_model:
+        raise FileNotFoundError(f"required model not found: {settings.model_path}")
     log.warning("%s not found; training a quick ensemble (k=3, n=1500)", settings.model_path)
     ens = DeepEnsemble(k=3, device=settings.device).fit(make_dataset(n=1500), epochs=500)
     try:

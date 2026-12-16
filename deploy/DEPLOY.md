@@ -248,3 +248,50 @@ updater. Then remove the router's port forwards.
   `docker stats`. The API is capped at 2 CPUs.
 - **Let's Encrypt fails on path B.** Port 80 isn't reaching Caddy (check the forward and the
   firewall), the A record is still proxied (orange cloud), or the ISP blocks port 80.
+
+
+## Release images with a private model
+
+This is the image-only deployment path. The public source build above still uses a simulator model.
+
+### Publish a model
+
+Train independently of the API image. In a clean development environment with the project's
+ML dependencies installed, run `OMP_NUM_THREADS=1 dynamis train --out /tmp/surrogate.pt` for the
+simulator baseline. Validate the checkpoint against the application and attach it to a versioned
+Release in the private model repository. Record the training commit, asset ID and output of
+`sha256sum /tmp/surrogate.pt`. Advance the approved asset only when you want to change the deployed model.
+
+### Build a release in GitHub Actions
+
+In the application repository, create the `image-release` environment and restrict it to the
+`main` deployment branch. Install a GitHub App with **Contents: read** on the model repository
+only. In the environment set `DYNAMIS_MODEL_REPOSITORY` to `owner/repo`, set
+`DYNAMIS_MODEL_APP_CLIENT_ID` to the App's Client ID, and store the App key in the environment
+secret `DYNAMIS_MODEL_APP_PRIVATE_KEY`. Keep the resulting GHCR packages private. Any reader of
+the API image can extract its checkpoint.
+
+Run **Release images** on `main` after that commit's push CI succeeds. Supply the approved asset ID
+and SHA-256. Leave **publish** unchecked for a dry run; the runner downloads, builds and starts the
+images in an isolated Compose project. With **publish** checked, the workflow publishes the tested
+API and Web images to GHCR and records their two digest references in its run summary.
+The workflow never connects to a deployment host.
+
+### Deploy and roll back on Ubuntu
+
+On the target host, create a separate release directory with `compose.release.yaml` and, for
+direct cloud HTTP/HTTPS, `compose.cloud.yaml` from the release's application commit. Log in to
+GHCR with read access to the packages. Put the two digest-pinned references from the release
+summary in a versioned deployment env file. Run these commands using that file:
+
+```bash
+docker compose --env-file release.env -f compose.release.yaml pull
+docker compose --env-file release.env -f compose.release.yaml up -d --no-build --wait
+curl -fsS http://127.0.0.1:8080/api/health
+```
+
+For direct cloud ingress, include `-f compose.cloud.yaml` in both Compose commands. The loopback
+URL above still works. Set `DYNAMIS_HTTP_PORT` if port 8080 is occupied. For rollback, reapply the
+previous release's Compose files and env file using the same project name and Docker volumes.
+The API image already carries its matching checkpoint. Keep the prior published digests available
+in GHCR while that release is a rollback target.

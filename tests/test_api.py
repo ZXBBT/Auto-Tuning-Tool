@@ -315,3 +315,16 @@ def test_websocket_failed_accept_releases_capacity():
         ws.close.assert_not_awaited()
 
     asyncio.run(exercise())
+
+
+def test_missing_model_fails_without_training_in_release_mode(tmp_path, monkeypatch):
+    from dynamis.api.app import load_or_train
+
+    def unexpected_training(*args, **kwargs):
+        pytest.fail("production must not train a fallback model")
+
+    monkeypatch.setattr("dynamis.model.data.make_dataset", unexpected_training)
+    model = tmp_path / "missing.pt"
+    with pytest.raises(FileNotFoundError, match="required model"):
+        load_or_train(Settings(model_path=model, require_model=True))
+    assert not model.exists()
