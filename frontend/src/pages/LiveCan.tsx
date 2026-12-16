@@ -65,7 +65,6 @@ export default function LiveCan() {
     sock.onmessage = (ev) => {
       const msg = JSON.parse(ev.data) as { t: number; frames: { id: number; data: string }[] }
       const now = performance.now()
-      fpsWindow.current.push(now)
       while (fpsWindow.current.length && now - fpsWindow.current[0] > 1000) fpsWindow.current.shift()
       const st = stats.current
       for (const f of msg.frames) {
@@ -74,6 +73,7 @@ export default function LiveCan() {
         if (!/^[a-f0-9]{16}$/i.test(f.data)) { st.crcErrors++; continue }
         const bytes = hexToBytes(f.data)
         st.frames++
+        fpsWindow.current.push(now)
         let status: DumpLine['status'] = 'ok'
         if (!crcOk(f.id, bytes)) {
           st.crcErrors++
@@ -91,7 +91,7 @@ export default function LiveCan() {
         dump.current.push({ t: msg.t, id: f.id, hex: f.data, name: def.name, status })
       }
       if (dump.current.length > DUMP_LINES) dump.current.splice(0, dump.current.length - DUMP_LINES)
-      st.fps = fpsWindow.current.length * msg.frames.length
+      st.fps = fpsWindow.current.length
       const v = values.current
       history.current.push({ t: msg.t, rpm: v.rpm ?? 0, boost: (v.map_kpa ?? P_ATM_KPA) - P_ATM_KPA })
       if (history.current.length > HISTORY) history.current.shift()

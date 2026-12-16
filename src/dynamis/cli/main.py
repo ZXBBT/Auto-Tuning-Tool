@@ -122,7 +122,7 @@ def optimize(
     )
     typer.echo(res.table.to_string(index=False))
     typer.echo(
-        f"\npeak {res.peak_power_hp:.0f} hp   baseline {res.baseline_peak_hp:.0f} hp   gain +{res.gain_hp:.0f} hp"
+        f"\npeak {res.peak_power_hp:.0f} hp   baseline {res.baseline_peak_hp:.0f} hp   gain {res.gain_hp:+.0f} hp"
     )
 
 

@@ -126,26 +126,49 @@ export function followJob(
   onDone: (s: JobSnapshot) => void,
   onError: (msg: string) => void,
 ): () => void {
-  let closed = false
   const es = new EventSource(`/api/jobs/${id}/events`)
-  es.addEventListener('progress', (e) => onProgress(JSON.parse((e as MessageEvent).data)))
-  es.addEventListener('done', (e) => { closed = true; es.close(); onDone(JSON.parse((e as MessageEvent).data)) })
+  let closed = false
+  let revision = 0
+  const close = () => {
+    if (closed) return
+    closed = true
+    es.close()
+  }
+  const fail = (message: string) => {
+    close()
+    onError(message)
+  }
+  const finish = (snapshot: JobSnapshot) => {
+    close()
+    onDone(snapshot)
+  }
+  es.addEventListener('progress', (e) => {
+    if (closed) return
+    revision++
+    onProgress(JSON.parse((e as MessageEvent).data))
+  })
+  es.addEventListener('done', (e) => {
+    if (!closed) finish(JSON.parse((e as MessageEvent).data))
+  })
   es.addEventListener('error', (e) => {
+    if (closed) return
     const data = (e as MessageEvent).data
-    if (data) { closed = true; es.close() }
-    // a server-sent "error" event carries the job; a bare one is a dropped connection
-    if (data) onError(JSON.parse(data).error ?? 'job failed')
-    else api.job(id).then((s) => {
-      if (closed) return
-      if (s.status === 'done') { es.close(); onDone(s) }
-      else if (s.status === 'error') { es.close(); onError(s.error ?? 'job failed') }
-      else if (es.readyState === EventSource.CLOSED) onError('connection to the server was lost')
-      else onProgress(s) // EventSource retries a transient disconnect.
+    if (data) return fail(JSON.parse(data).error ?? 'job failed')
+
+    // A bare error is a disconnect. Ignore a status response overtaken by newer events.
+    const check = ++revision
+    const lost = 'connection to the server was lost'
+    api.job(id).then((s) => {
+      if (closed || check !== revision) return
+      if (s.status === 'done') finish(s)
+      else if (s.status === 'error') fail(s.error ?? 'job failed')
+      else if (es.readyState === EventSource.CLOSED) fail(lost)
+      else onProgress(s)
     }, () => {
-      if (!closed) { es.close(); onError('connection to the server was lost') }
+      if (!closed && check === revision) fail(lost)
     })
   })
-  return () => { closed = true; es.close() }
+  return close
 }
 
 export function telemetrySocketUrl(): string {

@@ -108,3 +108,35 @@ it('quotes CSV special characters and revokes its object URL', async () => {
   expect(text).toBe('title,value\n"a,""b""","a\rb"')
   expect(revokeObjectURL).toHaveBeenCalledWith('blob:csv')
 })
+
+
+it('delivers completion only once across a status check and late SSE events', async () => {
+  vi.spyOn(api, 'job').mockResolvedValue({status: 'done'} as JobSnapshot)
+  const {stream, progress, done, error} = follow()
+  stream.dispatchEvent(new Event('error'))
+  await waitFor(() => expect(done).toHaveBeenCalledOnce())
+  stream.dispatchEvent(new MessageEvent('done', {data: '{"status":"done"}'}))
+  stream.dispatchEvent(new MessageEvent('progress', {data: '{"status":"running"}'}))
+  expect(done).toHaveBeenCalledOnce()
+  expect(progress).not.toHaveBeenCalled()
+  expect(error).not.toHaveBeenCalled()
+})
+
+it('keeps newer SSE progress when an older status check fails', async () => {
+  vi.spyOn(api, 'job').mockRejectedValue(new Error('offline'))
+  const {stream, progress, error} = follow()
+  stream.dispatchEvent(new Event('error'))
+  stream.dispatchEvent(new MessageEvent('progress', {data: '{"status":"running"}'}))
+  await Promise.resolve()
+  expect(progress).toHaveBeenCalledOnce()
+  expect(error).not.toHaveBeenCalled()
+  expect(stream.close).not.toHaveBeenCalled()
+})
+
+it('unlocks the job when a closed stream cannot reconnect', async () => {
+  vi.spyOn(api, 'job').mockResolvedValue({status: 'running'} as JobSnapshot)
+  const {stream, error} = follow()
+  stream.readyState = Stream.CLOSED
+  stream.dispatchEvent(new Event('error'))
+  await waitFor(() => expect(error).toHaveBeenCalledWith('connection to the server was lost'))
+})

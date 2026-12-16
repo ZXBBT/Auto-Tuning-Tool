@@ -133,7 +133,7 @@ export default function Optimizer({ meta }: { meta: Meta | null }) {
                 <Tile hero label="Optimized peak power" value={Math.round(result.peak_power_hp)} unit="hp" />
                 <Tile hero label="Baseline peak power" value={Math.round(result.baseline_peak_hp)} unit="hp"
                       note={`${result.baseline.spark_deg}° · ${result.baseline.boost_bar} bar · λ ${result.baseline.lambda}`} />
-                <Tile hero label="Gain" value={<span className="delta-up">+{Math.round(result.gain_hp)}</span>} unit="hp" />
+                <Tile hero label="Gain" value={<span className={result.gain_hp > 0 ? 'delta-up' : undefined}>{Math.round(result.gain_hp) > 0 ? '+' : ''}{Math.round(result.gain_hp)}</span>} unit="hp" />
                 <Tile hero label="Worst effective margin" value={minMargin.toFixed(3)} note={`floor ${result.limits.knock_margin_min}`} />
               </div>
 

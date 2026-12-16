@@ -109,3 +109,9 @@ def test_sse_progress_disconnect_and_late_subscriber(monkeypatch):
                 await anext(late)
 
     asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("args", [(0, 1, 1), (1, 0, 1), (1, 1, 0)])
+def test_invalid_bucket_settings(args):
+    with pytest.raises(ValueError):
+        TokenBucket(*args)

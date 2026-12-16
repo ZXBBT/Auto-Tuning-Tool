@@ -260,3 +260,58 @@ def test_ws_session_timeout(ensemble):
             with pytest.raises(WebSocketDisconnect) as exc:
                 ws.receive_json()
             assert exc.value.code == 1000
+
+
+@pytest.mark.parametrize("field,lo,hi", [
+    ("rpm_start", 2500, 6500), ("rpm_end", 3000, 7000), ("rpm_step", 100, 1000),
+    ("octane", 91, 104), ("charge_temp_c", 30, 70), ("boost_max_bar", 0.5, 2),
+    ("knock_margin_min", 0, 0.5), ("lam_min", 0.78, 0.95), ("sigma_k", 0, 3),
+])
+def test_optimizer_domain_edges(field, lo, hi):
+    from dynamis.api.app import OptimizeIn
+
+    for bound in [lo, hi]:
+        assert getattr(OptimizeIn(**{field: bound}), field) == bound
+    for value in [lo - 1, hi + 1, None, "", float("inf"), float("nan"), False]:
+        with pytest.raises(ValueError):
+            OptimizeIn(**{field: value})
+
+
+@pytest.mark.parametrize("end,expected", [(4000, [4000]), (4999, [4000, 4500])])
+def test_optimizer_single_and_partial_steps(ensemble, end, expected):
+    from dynamis.api.app import OptimizeIn
+    from dynamis.api.service import run_optimize
+
+    params = OptimizeIn(rpm_start=4000, rpm_end=end, rpm_step=500).model_dump()
+    result = run_optimize(ensemble, params, progress=None)
+    assert [row["rpm"] for row in result["rows"]] == expected
+    assert len(result["baseline_power_hp"]) == len(expected)
+
+
+@pytest.mark.parametrize("octane", ["90.99", "104.01", "nan", "inf"])
+def test_invalid_octane_on_sample_and_upload(client, octane):
+    url = "/api/samples/conservative/analysis"
+    assert client.get(url, params={"octane": octane}).status_code == 422
+    files = {"file": ("pull.csv", b"Time,RPM,Boost\n0,3000,10\n")}
+    response = client.post("/api/logs/analyze", files=files, data={"octane": octane})
+    assert response.status_code == 422
+
+
+def test_websocket_failed_accept_releases_capacity():
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    app = create_app(Settings(max_ws_clients=1))
+    endpoint = next(route.endpoint for route in app.routes if route.path.endswith("/telemetry/ws"))
+
+    async def exercise():
+        ws = AsyncMock()
+        ws.client.host = "test"
+        ws.accept.side_effect = ConnectionError("closed during handshake")
+        for _ in range(2):
+            with pytest.raises(ConnectionError):
+                await endpoint(ws)
+        assert ws.accept.await_count == 2
+        ws.close.assert_not_awaited()
+
+    asyncio.run(exercise())

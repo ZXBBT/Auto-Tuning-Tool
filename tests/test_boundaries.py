@@ -98,3 +98,16 @@ def test_power_units():
     result = simulate_wot(OperatingPoint(3500, 180000, 320), EA888_GEN3)
     assert result.torque_nm * 2 * np.pi * result.rpm / 60 == pytest.approx(result.power_kw * 1000)
     assert result.power_hp == pytest.approx(result.power_kw * 1000 / 745.7, rel=1e-4)
+
+
+@pytest.mark.parametrize("unit,value,expected", [
+    ("bar_gauge", -0.1, -10), ("bar_abs", 1.25, 125), ("degF", -40, -40),
+    ("g_per_stroke", 0.25, 250), ("mg_per_stroke", 250, 250),
+])
+def test_conversions(unit, value, expected):
+    assert to_canonical(pd.Series([value]), unit).iloc[0] == pytest.approx(expected)
+
+
+def test_unknown_unit():
+    with pytest.raises(ValueError, match="unknown source unit"):
+        to_canonical(pd.Series([1]), "invalid")

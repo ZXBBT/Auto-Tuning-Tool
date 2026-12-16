@@ -94,7 +94,8 @@ runners for branch pushes and pull requests.
 
 CI uses no deployment credentials and publishes no images. The test stack runs only on the runner.
 
-For frontend unit and component tests, run `npm ci && npm test` in `frontend/`.
+For frontend unit and component tests, use Node.js 22.24.0 as in CI and run
+`npm ci && npm test` in `frontend/`.
 To run the browser tests, install Chromium with `npx playwright install chromium` and run
 `DYNAMIS_E2E_URL=http://127.0.0.1:8080 npm run test:e2e` against a disposable stack on an
 isolated host. The tests submit optimizer jobs and upload sample data.

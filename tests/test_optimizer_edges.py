@@ -67,3 +67,12 @@ def test_rounded_settings_rechecked():
 def test_no_uncertainty_penalty():
     row = optimize_sweep(Model(), [4000], limits=SafetyLimits(sigma_k=0), steps=1).table.iloc[0]
     assert row.effective_margin == pytest.approx(0.11)
+
+
+def test_sub_grid_limits_do_not_silently_relax():
+    narrow = SafetyLimits(boost_min_bar=np.nextafter(1.0, 2.0), boost_max_bar=1.009)
+    with pytest.raises(ValueError, match="precision"):
+        optimize_sweep(Model(), [4000], limits=narrow, steps=1)
+    exact = SafetyLimits(boost_min_bar=1.15, boost_max_bar=1.15)
+    row = optimize_sweep(Model(.5), [4000], limits=exact, steps=1).table.iloc[0]
+    assert row.boost_bar == 1.15
