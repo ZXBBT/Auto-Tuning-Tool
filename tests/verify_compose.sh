@@ -112,7 +112,8 @@ services:
       interval: 1s
       timeout: 1s
       retries: 1
-      start_period: 0s
+      # Docker inherits the image's start period when the override is zero.
+      start_period: 1s
 YAML
 if "${compose[@]}" -f "$temp_dir/unhealthy.yaml" up -d --force-recreate --no-build \
      --pull never --wait --wait-timeout 30; then
