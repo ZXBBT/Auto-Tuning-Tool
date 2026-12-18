@@ -88,19 +88,27 @@ def _validate_csv_shape(content: bytes, max_rows: int) -> None:
     """Check logical records, including quoted headers, before allocating a DataFrame."""
     try:
         with io.TextIOWrapper(io.BytesIO(content), encoding="utf-8-sig", newline="") as stream:
-            reader = csv.reader(stream, strict=True)
+            last_line = ""
+
+            def lines():
+                nonlocal last_line
+                for last_line in stream:
+                    yield last_line
+
+            reader = csv.reader(lines(), strict=True)
             width = None
             rows = 0
             for row in reader:
-                if not row or (len(row) == 1 and not row[0].strip()):
+                # Ignore blank physical lines, while still validating quoted empty fields.
+                if not row or (len(row) == 1 and not last_line.strip()):
                     continue
                 if len(row) > MAX_UPLOAD_COLUMNS:
                     raise InputError(f"CSV has too many columns (maximum {MAX_UPLOAD_COLUMNS})")
                 if width is None:
                     width = len(row)
                     continue
-                if len(row) > width:
-                    raise InputError("CSV record has more columns than its header")
+                if len(row) != width:
+                    raise InputError("CSV record must have the same number of columns as its header")
                 rows += 1
                 if rows > max_rows:
                     raise InputError(f"log too long (> {max_rows} rows)")

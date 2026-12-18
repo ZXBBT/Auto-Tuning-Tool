@@ -83,7 +83,7 @@ held-out error plateaus by ~2000 samples; the default n=3000 is already past it)
 - `frontend/` — React + TS + Vite + Recharts web app (5 tabs). `deploy/` — Dockerfiles,
   Caddyfile, `DEPLOY.md`. Root: `compose.yaml` (+ overlays `compose.direct.yaml` = home, `compose.cloud.yaml` = cloud server),
   `.env.example` (both approved image digests required).
-- `scripts/` — stage demos and release smoke tests. `tests/` — 206 backend tests and Compose integration checks;
+- `scripts/` — stage demos and release smoke tests. `tests/` — 208 backend tests and Compose integration checks;
   the public CI uses an isolated test predictor, and the private workflow verifies real model artifacts.
 
 ## Environment & commands

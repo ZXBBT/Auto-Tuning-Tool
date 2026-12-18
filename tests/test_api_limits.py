@@ -60,9 +60,11 @@ def test_csv_width_limits(width, leading_blank, quoted_header):
                 service.parse_upload(data, "sample.csv")
 
 
-def test_csv_record_cannot_exceed_header_width():
+@pytest.mark.parametrize("record", [b"0,4000,15,extra\n", b"0,4000\n", b'""\n'])
+def test_csv_records_must_match_header_width(record):
+    # Reject malformed records before pandas can fill missing columns.
     with pytest.raises(service.InputError, match="columns"):
-        service.parse_upload(b"Time,RPM,MAP\n0,4000,15,extra\n", "sample.csv")
+        service.parse_upload(b"Time,RPM,MAP\n" + record, "sample.csv")
 
 
 @pytest.mark.parametrize("rpm", [2500, 3500, 5000, 6000, 7000])
