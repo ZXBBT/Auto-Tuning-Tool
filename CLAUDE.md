@@ -83,8 +83,9 @@ held-out error plateaus by ~2000 samples; the default n=3000 is already past it)
 - `frontend/` — React + TS + Vite + Recharts web app (5 tabs). `deploy/` — Dockerfiles,
   Caddyfile, `DEPLOY.md`. Root: `compose.yaml` (+ overlays `compose.direct.yaml` = home, `compose.cloud.yaml` = cloud server),
   `.env.example` (both approved image digests required).
-- `scripts/` — stage demos and release smoke tests. `tests/` — 208 backend tests and Compose integration checks;
-  the public CI uses an isolated test predictor, and the private workflow verifies real model artifacts.
+- `scripts/` — stage demos and release smoke tests. Current CI runs 208 backend tests, 28 frontend
+  tests, 8 browser integration tests and Compose integration checks. The public CI uses an isolated
+  test predictor, and the private workflow verifies real model artifacts.
 
 ## Environment & commands
 
@@ -99,13 +100,14 @@ held-out error plateaus by ~2000 samples; the default n=3000 is already past it)
   cd /mnt/d/project/Dynamis && .venv/bin/ruff check                # lint
   cd /mnt/d/project/Dynamis && .venv/bin/dynamis --help            # CLI
   # For local real-model API development, install the approved private wheel and supply the checkpoint.
+  cd /mnt/d/project/Dynamis && .venv/bin/pip install /path/to/dynamis_model-1.0.0-py3-none-any.whl
   cd /mnt/d/project/Dynamis && DYNAMIS_MODEL_PATH=/path/to/surrogate.pt .venv/bin/uvicorn dynamis.api.app:create_app --factory --port 8000
   cd /mnt/d/project/Dynamis/frontend && . ~/.nvm/nvm.sh && npm run dev   # Vite proxies /api -> :8000
   # In an explicitly approved deployment window, after configuring .env and authenticating:
   docker compose pull
   docker compose up -d --wait  # -> :8080
   ```
-- Node 22 via nvm in `~/.nvm` (user-space). Docker Desktop with WSL integration; its
+- Node 22.24.0 in CI, Node 22 via nvm in `~/.nvm` (user-space). Docker Desktop with WSL integration; its
   `credsStore: desktop.exe` helper fails from WSL, so run docker with `DOCKER_CONFIG`
   pointing at a separate config authenticated to GHCR when using private images.
 - CLI commands: `ingest`, `diagnose`, `make-synthetic`, `add-log`, `optimize`.
@@ -138,8 +140,8 @@ held-out error plateaus by ~2000 samples; the default n=3000 is already past it)
 
 ## Status & roadmap
 
-Done: **M0** (architecture) → **M0.5** (data feasibility) → **M1** (physics MVEM) →
-**M2** (knock + air-limited fix) → **M4** (surrogate + deep ensemble) →
+Done: **M0** (architecture) → **M0.5** (data feasibility) → **M1** (data layer) →
+**M2** (physics MVEM, knock + air-limited fix) → **M4** (surrogate + deep ensemble) →
 **M5** (diagnostics) → **M6** (constrained optimizer) → **M7** (CLI). Plus: senior code
 audit (clean), and a live progress `Pulse` for long jobs.
 
@@ -152,9 +154,12 @@ record kept current by the `ddns` container; Let's Encrypt cert via HTTP-01; `.e
 `https://tuner.dynamistuning.com` (tunnel `dynamis`, route → `http://web:8080`, 4 QUIC conns
 yvr01/sea08; `.env` sets `COMPOSE_PROFILES=tunnel`). Both paths pass the Playwright UI test.
 Cloud-ready image-based Compose (Dec 2026): application CI, the private model release and GHCR
-staging verification passed. A blank Ubuntu 24.04 KVM guest with 2 vCPUs, 4 GB RAM and 20 GB disk
-successfully pulled and started the approved staging pair and recovered from a guest reboot.
-AWS deployment and a live-demo release update require separate operator approval.
+staging verification passed for main `bf203f6`. The documented install was independently verified
+on a new local Ubuntu 24.04.5 x86-64 QEMU guest (2 vCPUs, 4 GB RAM, 20 GB disk), using Docker
+Engine 29.10.2 and Compose v5.8.1. Both approved staging digests, the real model, nine CLI function
+groups and automatic container recovery after a guest cold boot passed. See the
+[README verification results](README.md#clean-ubuntu-self-host-verification). AWS deployment,
+production publication and a live-demo release update remain separate operator decisions.
 
 **Pending:**
 - **M3 proper (real-data calibration)** — the gating item. User is sourcing a real EA888

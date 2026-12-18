@@ -5,7 +5,7 @@
 > Part of the M0.5 follow-up (data sourcing option 2). **Bottom line:** neither public
 > dataset is a confirmed fit for *calibration*; one is a candidate for *power validation*.
 > Full confirmation needs a manual download (Kaggle account), which the curation helper
-> (`data/corpus.py`) can then ingest and assess concretely.
+> (`src/dynamis/data/corpus.py`) can then ingest and assess concretely.
 
 ## What blocked a full assessment
 
@@ -40,8 +40,8 @@ So the notes below are from prior knowledge + search snippets, not direct inspec
    adopt as a **power-validation** set (not calibration). Tag it `source.type: dataset`.
 2. **Car ECU Datalogs** — download and inspect; only adopt if it actually contains EA888
    WOT logs with the channels in ARCHITECTURE §8.1.
-3. Either way: **drop the CSVs in and run the curation helper** —
-   `scripts/add_log_to_corpus.py <file.csv> <metadata.yaml>` — which validates channels +
+3. Either way, run the curation helper described in the [root README](../README.md#usage)
+   (`dynamis add-log <file.csv> <metadata.yaml>` from the installed CLI), which validates channels +
    units + WOT presence and reports whether the data is actually usable. That turns this
    from guesswork into a concrete per-file verdict.
 

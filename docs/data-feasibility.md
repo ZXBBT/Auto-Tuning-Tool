@@ -81,7 +81,8 @@ ARCHITECTURE §4; resolves open-question #1.
 ## 7. Implications for next steps
 
 - The sim's engine **parameter set** targets the **EA888 Gen3 2.0T** (≈1984 cc; IS20 turbo
-  on GTI / IS38 on Golf R; CR ≈ 9.3–9.6). Exact values pinned in `config/` at build time.
+  on GTI / IS38 on Golf R; CR ≈ 9.3–9.6). The current parameters are defined in
+  `src/dynamis/config/engine.py`.
 - **Collect a small curated anchor set** of EA888 WOT logs with as much metadata
   (octane, mods, ambient) as can be recovered.
 - **Keep hunting a power/dyno validation source** (caveat #1) — gates §9.5 absolute-power

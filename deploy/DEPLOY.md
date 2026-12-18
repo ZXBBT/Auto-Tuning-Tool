@@ -1,6 +1,6 @@
 # Deploying the Dynamis demo
 
-The private API image packages the inference wheel and checkpoint. Deployment hosts need Docker
+The released API image packages the approved inference wheel and checkpoint. Deployment hosts need Docker
 Engine, Docker Compose, and pull access to the approved GHCR images. The training data and
 workflow are maintained in [Dynamis models](https://github.com/ZXBBT/dynamis-models).
 
@@ -14,6 +14,8 @@ workflow are maintained in [Dynamis models](https://github.com/ZXBBT/dynamis-mod
 The tested baseline is Ubuntu 24.04 LTS x86-64, 2 vCPUs, 4 GB RAM and 20 GB disk,
 with outbound internet for image pulls. Smaller hosts and ARM64 need separate validation.
 The first pull downloads the API and Web images. All application dependencies are in those images.
+See the [clean Ubuntu VM verification](../README.md#clean-ubuntu-self-host-verification) for
+the local staging-deployment and restart-recovery results.
 
 ## 1. Install Docker on a fresh Ubuntu host
 
@@ -79,13 +81,18 @@ DYNAMIS_WEB_IMAGE=ghcr.io/<owner>/<web-package>@sha256:<web-digest>
 
 For private GHCR packages, use a GitHub account with package access and a
 [personal access token (classic) with read:packages](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry).
-Enter the token at the hidden prompt. The deployment env file only needs image references.
+Create the token under GitHub Settings → Developer settings → Personal access tokens → Tokens (classic).
+Select only `read:packages` for deployment. Enter the token at the hidden prompt; the deployment
+env file only needs image references. For public packages, proceed directly to Compose validation and pull.
 
 ```bash
 read -r -p "GitHub username: " gh_user
 read -r -s -p "GHCR read token: " gh_token; printf '\n'
 printf '%s' "$gh_token" | sudo docker login ghcr.io -u "$gh_user" --password-stdin
 unset gh_token
+```
+
+```bash
 sudo docker compose -p dynamis config -q
 sudo docker compose -p dynamis pull
 ```
@@ -297,9 +304,10 @@ and this path is possible.
    Also add `COMPOSE_FILE=compose.yaml:compose.direct.yaml` to `.env`. Plain
    `docker compose ...` commands then include the path B services (`ddns`) without passing
    `-f` twice.
-5. Start everything:
+5. Start the configured services. The `COMPOSE_FILE` setting includes the direct overlay and
+   `COMPOSE_PROFILES=tunnel` from path A also enables the tunnel when both paths are configured.
    ```bash
-   docker compose -f compose.yaml -f compose.direct.yaml --profile tunnel up -d
+   docker compose up -d --wait
    docker compose logs web | grep -iE "certificate obtained|error"
    ```
    Caddy obtains a Let's Encrypt certificate for `direct.example.com` on first start and
@@ -328,7 +336,7 @@ updater. Then remove the router's port forwards.
 
 - Only Caddy is reachable from outside. The API container has no published ports.
 - Caddy sets HSTS on path B, plus a strict CSP, `X-Frame-Options`, `nosniff` and a
-  referrer policy. It limits request bodies to 6 MB (the API also enforces a 5 MB upload cap).
+  referrer policy. It limits request bodies to 6 MB (the API also enforces a default 5 MiB upload cap).
 - The API validates prediction/optimization parameters against the model domain, checks CSV
   sizes and operating ranges, and rate-limits per client IP and bounds concurrent analysis work.
   On path A the client IP comes from `CF-Connecting-IP`. On path B Caddy strips that header,
@@ -341,8 +349,9 @@ updater. Then remove the router's port forwards.
 - **`error getting credentials` on `docker pull` inside WSL.** Docker Desktop's
   credential helper (`credsStore: desktop.exe` in `~/.docker/config.json`) sometimes fails
   from WSL. Use a separate Docker config authenticated to GHCR as the same user running Compose.
-- **Optimizer feels slow.** It's CPU-only in the container and should take about 4 s. Check
-  `docker stats`. The API is capped at 2 CPUs.
+- **Optimizer feels slow.** The release container uses CPU inference. Duration depends on host
+  performance and the RPM sweep; software-emulated VMs can be substantially slower. Check
+  `docker stats`. The API is capped at 2 CPUs' worth of CPU time.
 - **Let's Encrypt fails on path B.** Port 80 isn't reaching Caddy (check the forward and the
   firewall), the A record is still proxied (orange cloud), or the ISP blocks port 80.
 

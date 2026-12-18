@@ -73,6 +73,28 @@ docker compose up -d --wait
 Cloud servers, HTTPS and home hosting (tunnel, port forwarding, DNS) are covered step by step in
 [`deploy/DEPLOY.md`](deploy/DEPLOY.md).
 
+### Clean Ubuntu self-host verification
+
+In December 2026, the deployment guide was followed on a new local Ubuntu 24.04.5 LTS
+x86-64 QEMU VM (2 vCPUs, 4 GB RAM, 20 GB disk). Docker Engine 29.10.2 and Docker Compose
+v5.8.1 were installed on the guest using the documented commands. The application commit
+was [`bf203f6`](https://github.com/ZXBBT/Auto-Tuning-Tool/commit/bf203f626dd80abb6afd770176c6e1200096eb51),
+with the approved `sim-v1.1.0` model and matching inference wheel from the
+[private staging release](https://github.com/ZXBBT/dynamis-models/actions/runs/50217554262).
+
+- GHCR authentication, release configuration, digest-pinned image pulls and `docker compose up -d --wait` succeeded.
+- The API reported `model_loaded: true` and the frontend returned HTTP 200. Both deployed digests matched the release.
+- Nine command-line test groups passed, covering static assets, sample and uploaded CSV analysis,
+  input validation, the 43-point prediction sweep, optimizer results and SSE progress, CSV result data,
+  CAN WebSocket streaming, CRC/counter checks and injected faults.
+- A guest cold boot automatically restored the same API and Web containers without rerunning Compose.
+  QEMU's virtual BIOS stalled during the initial warm reboot, so the cold boot used the same virtual disk.
+
+This verification used the private loopback mode with real model artifacts and required only
+Docker Engine, Compose and standard Ubuntu utilities on the deployment host. Browser UI interactions,
+browser downloads and public ingress were outside this local test's scope. Cloud HTTP/HTTPS and
+browser integration are covered by CI. The local test used staging images and did not deploy a production release.
+
 ## The one-paragraph idea
 
 Clean, paired `(map-change → outcome)` datasets barely exist online, so we don't try to
@@ -100,7 +122,7 @@ runners for branch pushes and pull requests.
 
 - **Backend** runs Ruff and pytest with Python 3.10 and CPU PyTorch and reports line and branch coverage.
 - **Frontend** installs the locked npm dependencies, runs ESLint and Vitest, type-checks and builds the app.
-- **Docker integration** validates the Compose configurations and builds the private stack from
+- **Docker integration** validates the Compose configurations and builds the isolated test stack from
   source with a test-only predictor. It checks the published port, then runs
   [smoke tests](scripts/smoke_test.py) through Caddy for frontend assets, prediction, CSV upload, optimizer progress
   over SSE and WebSocket telemetry. Playwright exercises the built UI in Chromium. The job also
@@ -117,13 +139,15 @@ isolated host. The tests submit optimizer jobs and upload sample data.
 
 ## Development
 
-Python 3.10+, isolated venv. PyTorch uses the **CUDA 12.8** wheel (Blackwell / RTX 50-series; CPU-only also fine).
+Python 3.10+, isolated venv. CI uses Python 3.10 and CPU PyTorch. For Blackwell / RTX 50-series
+development, the matching PyTorch CUDA 12.8 wheel is available from the CUDA wheel index.
 
 ```bash
 python3 -m venv .venv --without-pip                       # system python may lack ensurepip
 curl -fsSL https://bootstrap.pypa.io/get-pip.py | .venv/bin/python
-.venv/bin/pip install torch --index-url https://download.pytorch.org/whl/cu128   # omit for CPU-only
-.venv/bin/pip install -e ".[ml,web,dev]"
+.venv/bin/pip install --no-deps torch==2.11.0+cpu --index-url https://download.pytorch.org/whl/cpu
+# For CUDA 12.8 development, use torch==2.11.0+cu128 and the cu128 index instead of the CPU command.
+.venv/bin/pip install -c deploy/requirements.txt -e ".[ml,web,dev]"
 .venv/bin/python -m pytest -q
 ```
 
@@ -173,7 +197,9 @@ cp configs/metadata_template.yaml mylog.yaml          # fill in fuel / mods / so
 The standalone `scripts/*.py` demos (e.g. `sanity_mvem.py` and `diagnose_demo.py`) remain
 for stage-by-stage exploration and also run with `PYTHONPATH=src python3 <script>`.
 
-Uploads must contain numeric, finite mapped channels and strictly increasing timestamps.
+API uploads have a default 5 MiB size limit, a 200,000-row limit, a 512-column limit and an RPM range of 0–10,000.
+CSV records must match the header width. Mapped channels must be numeric and finite, and
+timestamps strictly increasing.
 Summary statistics use the full log even when the chart is downsampled. Corpus IDs are
 unique. `add-log --force` can bypass QA findings but cannot replace an existing entry.
 

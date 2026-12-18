@@ -1,16 +1,27 @@
 # Project Dynamis — Architecture
 
-**Status:** Revised after goal-fit review · **Version:** 0.2 · **Scope:** v1 design
+**Status:** v1 design with December 2026 implementation update · **Version:** 0.2 · **Scope:** v1 design and current implementation
 
-> This document is the single source of truth for *what we are building and why*,
-> before any code is written. It is intentionally detailed so the design can be
-> reviewed and corrected up front. Working codename **Dynamis**; rename freely.
+> This document records the v1 design and the current implementation boundaries.
+> The [README](../README.md) describes available features and developer commands, and
+> [DEPLOY.md](../deploy/DEPLOY.md) is the operational guide for the released application.
 >
 > **v0.2 changelog:** diagnostics promoted to a first-class capability/module/milestone;
 > real-time scope set to *offline-first, live-streaming as a later track*; added the
 > knock-limit identification strategy (§7.4), a validation protocol (§9.5), a data
 > feasibility gate (M0.5), an optimization baseline definition (§10.2), and a binary-read
 > milestone (M8); re-rated knock and data-acquisition risks.
+
+**Implementation baseline (main, December 2026).** The public app implements the EA888
+simulator, calibration groundwork, log ingestion/diagnostics, the differentiable surrogate
+contract, constrained optimizer, CLI, and React/FastAPI web demo. The private
+`dynamis-models` repository owns model training, generated training datasets, evaluation,
+and releases of the checkpoint and inference wheel. The release workflow packages the
+approved model artifacts with the API image and builds a matching Web image. The
+[clean Ubuntu staging verification](../README.md#clean-ubuntu-self-host-verification) confirms
+the deployment flow. The physical design below includes future real-data calibration,
+map I/O and other planned capabilities. The current surrogate predicts torque and knock margin
+from simulator-generated data, so its outputs require real-world calibration and validation.
 
 ---
 
@@ -197,19 +208,18 @@ The feedback edge is the **closed improvement loop**: every new real log can rec
 
 ## 6. Component breakdown
 
-| Module | Responsibility | v1? |
+| Module | Responsibility | Implementation status |
 |--------|----------------|-----|
-| `data` | Log ingestion (CSV/tool exports), channel mapping, unit normalization, QA/outlier rejection, the unified log schema, real-log loaders. | ✅ |
-| `physics` | The differentiable mean-value engine model: air path (throttle/turbo/manifold), speed-density VE, combustion/torque, Livengood–Wu knock, EGT estimate. Pure functions of `(state, calibration, conditions, θ_phys)`. | ✅ |
-| `calibration` | Gray-box fitting: estimate `θ_phys` and residual-correction networks from real WOT logs; report fit accuracy. | ✅ |
-| `model` | The physics-informed **forward** model wrapper, training loop, **uncertainty** (deep ensemble / Bayesian last layer), and the **eval/validation** protocol. | ✅ |
-| `diagnostics` | Read a log + the calibrated model → a **bottleneck report**: knock-limited RPM regions, boost deviation vs target, over-rich/inefficient fueling, estimated power left on the table. **First user-facing deliverable.** | ✅ |
-| `optimize` | Decision variables, objective, constraint assembly, and the constrained optimizer that backprops through `model`. | ✅ |
-| `safety` | Limit definitions (per platform/fuel), constraint functions, validators, sanity checks on proposed deltas (smoothness, authority, monotonicity). | ✅ |
-| `maps` | Platform-agnostic calibration **table** representation (axes, scaling, grid). Binary **read** adapters (M8); write/flash adapters later, gated. | table model ✅ · binary read (M8) · write ❌ later |
-| `recommend` | Assemble deltas → human-readable report, predicted gains, per-cell confidence, flags. | ✅ |
-| `cli` | Command-line entry points orchestrating the above. | ✅ |
-| `config` | Pydantic configs; engine **parameter sets** (N55, EA888); run configs; safety-limit sets. | ✅ |
+| `data` | CSV ingestion, channel/units mapping, validation, WOT detection and curated log corpus. | Implemented |
+| `physics` | Mean-value engine simulator: speed-density VE, air path, combustion/torque and Livengood–Wu knock. | Implemented for EA888 |
+| `calibration` | Fit physical parameters with SciPy least squares and report fit accuracy. | Implemented on simulated inputs; real-log calibration (M3) pending |
+| `model_contract.py` | Feature/target schema, operating domains and adapter for approved private inference artifacts. | Implemented; model training, ensemble and evaluation maintained in private `dynamis-models` |
+| `diagnostics` | Observed log findings and physics-estimated timing headroom/power. | Implemented against the uncalibrated simulator |
+| `optimize` | Gradient-based optimizer through the differentiable ensemble; limits, uncertainty and export-grid feasibility checks. | Implemented |
+| `cli` | Log ingestion, diagnostics, synthetic log generation, corpus curation and optimization. | Implemented |
+| `config` | Frozen engine-parameter dataclass and EA888 defaults. | Implemented |
+| `api`, `telemetry`, `frontend` | FastAPI endpoints, background optimizer jobs with SSE, simulated CAN WebSocket, and React web interface. | Implemented |
+| Map I/O and recommendation extensions | Calibrations mapped onto real ECU table breakpoints, richer per-cell explanations and eventual gated binary writing. | Planned; binary read (M8) pending |
 
 ---
 
@@ -385,6 +395,12 @@ input vector; outputs `(torque, power, λ, I_knock / knock margin, egt, σ)`.
 
 ## 9. The learning approach
 
+The implementation currently uses a differentiable deep ensemble of MLP surrogates trained
+on MVEM-generated data in the private models repository. It consumes RPM, manifold pressure,
+charge temperature, lambda, octane and spark and predicts torque and knock margin with ensemble
+spread. The physical-parameter fitting groundwork is in `calibration/`. The real-data residual
+networks and validation protocol described below are design work for the M3 anchor.
+
 ### 9.1 Physics-informed forward model
 
 The forward model is the **differentiable MVEM itself**, with:
@@ -438,6 +454,11 @@ is good enough to act on:
 
 ## 10. The optimization formulation
 
+The current `optimize/optimizer.py` independently maximizes predicted torque across a batch of
+WOT RPM points using PyTorch Adam, which produces a power curve and peak-power gain against
+the declared reference settings. The formulation below also describes planned map-based deltas
+and objective extensions for later milestones.
+
 ### 10.1 Decision variables
 Deltas to selected calibration tables over the WOT operating region:
 - spark-advance map `Δspark(N, load)`
@@ -464,7 +485,13 @@ goals (AUC torque, spool, fuel economy, user-weighted blends) implement it. User
 goals enter through a thin **goal-spec layer** above this interface that translates a
 stated goal + weights into the objective and any extra constraints.
 
-### 10.3 Constraints (hard, from `safety`)
+### 10.3 Constraints
+
+Current limits are defined in `src/dynamis/optimize/constraints.py`. The returned rounded
+boost, lambda and spark settings must remain inside the selected bounds and the model domain.
+The effective knock margin (`mean − sigma_k × std`) must reach the specified minimum at every
+exported operating point or the sweep fails. The EGT ceiling, map slew and smoothness checks
+in the design below are reserved for future map-aware optimization.
 
 ```
 knock margin:   1 − I_knock(N)        ≥  m_knock           ∀N
@@ -476,34 +503,38 @@ table sanity:   smoothness / monotonicity of resulting maps
 ```
 
 ### 10.4 Method
-Gradient-based constrained optimization **through the differentiable model**
-(projected-gradient / augmented-Lagrangian / SLSQP). Black-box fallbacks (CMA-ES,
-Bayesian optimization) are available for any non-differentiable component. Because the
-model is differentiable, gradient methods are the efficient default.
+Gradient-based optimization **through the differentiable model** uses Adam, sigmoid
+reparameterization for box limits and a penalty for effective knock margin. The returned
+settings are re-evaluated on the exact export grid and must pass all current constraints.
+CMA-ES and Bayesian optimization were proposed as future alternatives for non-differentiable
+components.
 
 ### 10.5 Output
-Per-table cell deltas, **predicted power gain** with uncertainty, the **active
-constraint** at each RPM (e.g., "knock-limited above 5500 rpm"), and a **confidence flag**
-per cell. This is what the `recommend` module renders for human review.
+The CLI and web optimizer return a per-RPM table of proposed spark, boost and fuel settings,
+predicted torque and power, knock margin and uncertainty, and the active constraint. Reported
+peak-power gain uses the reference settings. The Web UI provides CSV export of the validated
+sweep. Mapping recommendations to binary ECU table cells remains a later milestone.
 
 ---
 
 ## 11. Tech stack
 
+Current runtime and developer tools on `main`:
+
 | Concern | Choice | Why |
 |---------|--------|-----|
-| Language | **Python 3.11+** | ecosystem for numerics + ML. |
-| Autodiff / differentiable physics | **PyTorch** (primary) with `torchdiffeq` for ODEs; **JAX + diffrax** noted as an alternative | need gradients through the engine model; ensembles are easy. |
-| Numerics / data | numpy, scipy, pandas, pyarrow | |
-| Optimization | `scipy.optimize`, custom gradient loops; optional **BoTorch/Ax** (Bayesian), **pycma** (CMA-ES) | gradient-first, black-box fallback. |
-| Config | **pydantic** + YAML | typed engine/run/safety configs. |
+| Language | **Python 3.10+**; CI uses Python 3.10 | Numerics, API and ML ecosystem. |
+| Physics and data | NumPy, SciPy, pandas | Simulator, least-squares calibration and CSV processing. |
+| Differentiable inference and optimization | PyTorch (2.11.0 CPU release/CI) | Surrogate ensemble inference and Adam optimization. |
+| Config | dataclasses, Pydantic, YAML | Engine and safety parameters, API schemas and corpus metadata. |
 | CLI | **typer** | ergonomic commands. |
-| Binary parsing (M8+) | **construct** / kaitai; XDF/RomRaider-style defs | neutral table adapters. |
-| API/UI (later) | FastAPI (+ thin web UI) | |
-| Testing / quality | **pytest**, ruff, mypy | |
-| Plotting | matplotlib / plotly | dyno curves, table heatmaps. |
-| Experiment tracking | MLflow (optional) | calibration runs reproducible. |
-| Packaging | `pyproject.toml` (uv or poetry) | |
+| API/UI | FastAPI, Uvicorn, React 19, TypeScript, Vite, Recharts | Web application with REST, SSE and WebSocket. |
+| Testing / quality | pytest, Ruff, Vitest, ESLint, Playwright | GitHub Actions validates backend, frontend and Docker integration. |
+| Plotting | Matplotlib, Recharts | Local analysis and web charts. |
+| Packaging and deployment | `pyproject.toml`, pip, npm, Docker Compose, Caddy, GHCR | Versioned API and Web images with approved private model artifacts. |
+
+The design considers construct/Kaitai and platform map definitions for future binary parsing.
+Optional alternate optimization and experiment-tracking tools remain design options.
 
 ---
 
@@ -512,8 +543,9 @@ per cell. This is what the `recommend` module renders for human review.
 - **Intended use:** off-road / track / dyno / research. Not for evading regulations.
 - **Advisory by default:** v1 emits recommendations only; **no flashing**. Any future
   flashable output is a separately-gated milestone behind explicit human review.
-- **Safety as constraints:** knock margin, λ floor, EGT and boost ceilings, and spark
-  authority are *hard* constraints in the optimizer — not post-hoc suggestions.
+- **Safety as constraints:** the current optimizer validates effective knock margin and
+  lambda, boost and spark bounds on the exported grid. EGT, slew and table-level checks are
+  design goals for future map-aware releases.
 - **Uncertainty surfaced:** low-confidence recommendations are flagged for dyno
   validation, never silently trusted.
 - **No defeat devices:** no functionality to disable or spoof emissions controls
@@ -526,34 +558,46 @@ per cell. This is what the `recommend` module renders for human review.
 ## 13. Repository layout
 
 ```
-project/
+Dynamis/
 ├── README.md
-├── pyproject.toml                 # (added at scaffold time)
+├── CLAUDE.md                      # contributor context and current status
+├── pyproject.toml
 ├── docs/
 │   ├── ARCHITECTURE.md            # this document
-│   └── decisions/                 # ADRs for later reversals
+│   ├── data-feasibility.md
+│   └── dataset-assessment.md
 ├── src/dynamis/
-│   ├── data/                      # ingestion, schema, normalization, QA, loaders
-│   ├── physics/                   # differentiable MVEM: airpath, vol_eff, combustion, knock, egt
-│   ├── calibration/               # gray-box fit of θ_phys + residuals to real logs
-│   ├── model/                     # physics-informed forward model, training, uncertainty, eval
-│   ├── diagnostics/               # log → bottleneck report (knock-limited, boost dev, fueling)
-│   ├── optimize/                  # objective, constraints, constrained optimizer
-│   ├── safety/                    # limit sets, constraint fns, validators
-│   ├── maps/                      # table representation; binary READ (M8); write later
-│   ├── recommend/                 # report assembly, explanations, confidence
-│   ├── cli/                       # typer entry points
-│   └── config/                    # pydantic configs; engine param sets (n55, ea888)
-├── configs/                       # YAML engine/run/safety configs
-├── data/                          # raw/ interim/ processed/  (gitignored)
-├── notebooks/                     # exploration
+│   ├── data/                      # ingestion, normalization, QA, synthetic logs, corpus
+│   ├── physics/                   # EA888 MVEM: air path, volumetric efficiency, combustion, knock
+│   ├── calibration/               # parameter fitting and dataset helpers
+│   ├── model_contract.py          # feature/target contract and private inference loader
+│   ├── diagnostics/               # log analysis and report
+│   ├── optimize/                  # constrained optimizer and SafetyLimits
+│   ├── api/                       # FastAPI, request validation and background jobs
+│   ├── telemetry/                 # simulated CAN frames and WebSocket telemetry
+│   ├── cli/                       # Typer entry points
+│   └── config/                    # engine parameters
+├── configs/                       # corpus metadata template
+├── frontend/                      # React web application and UI tests
+├── deploy/                        # Dockerfiles, dependency pins, Caddyfile and DEPLOY.md
+├── compose.yaml                   # digest-pinned deployment with cloud/direct overlays
+├── .env.example                   # deployment settings
 ├── tests/
-└── scripts/
+├── scripts/                       # demos, model-image build and release smoke checks
+└── .github/workflows/ci.yml
 ```
+
+The independent private `dynamis-models` repository contains model training, datasets,
+evaluation, the inference runtime and model lock. Its approved release artifacts supply the
+public application's inference dependency.
 
 ---
 
 ## 14. Roadmap & milestones
+
+The current implementation has completed M0, M0.5, M1, M2 and the simulator-based M4–M7 pipeline.
+Real-data M3 calibration and M8 binary map reading remain open. The web demo, CI, private model
+release workflow and image-based Ubuntu self-hosting have also been implemented and verified.
 
 | ID | Milestone | Deliverable |
 |----|-----------|-------------|
