@@ -60,11 +60,13 @@ def _per_cylinder_masses(op: OperatingPoint, eta_vol: float, params: EngineParam
 
 
 def simulate_wot(
-    op: OperatingPoint, params: EngineParams, spark_deg: float | None = None
+    op: OperatingPoint, params: EngineParams, spark_deg: float | None = None,
+    *, knock_limit: tuple[float, bool] | None = None,
 ) -> MvemResult:
     """Simulate one steady-state WOT operating point.
 
     If `spark_deg` is None, the model runs the best safe spark = min(MBT, knock limit).
+    For a spark sweep at the same operating point, reuse its precomputed knock limit.
     """
     if not all(isfinite(v) and v > 0 for v in (op.rpm, op.p_im_pa, op.charge_temp_k, op.lam, op.octane)):
         raise ValueError("operating conditions must be finite and positive")
@@ -79,9 +81,11 @@ def simulate_wot(
     t_knock = op.charge_temp_k - charge_cooling_delta_T(op.lam, params)
 
     mbt = mbt_spark_deg(op.rpm, op.p_im_pa, params)
-    kls, unavoidable = knock_limited_spark(
-        op.rpm, t_knock, m_air_cyl, m_fuel_burn_cyl, op.octane, params
-    )
+    if knock_limit is None:
+        knock_limit = knock_limited_spark(
+            op.rpm, t_knock, m_air_cyl, m_fuel_burn_cyl, op.octane, params
+        )
+    kls, unavoidable = knock_limit
 
     spark = min(mbt, kls) if spark_deg is None else spark_deg
     knock_limited = (kls < mbt) and (spark >= kls - 1e-6)

@@ -3,9 +3,12 @@ JSON-safe dicts. Kept free of FastAPI so it is unit-testable on its own."""
 
 from __future__ import annotations
 
+import csv
 import io
 import math
 from dataclasses import asdict
+from functools import lru_cache
+from threading import Lock
 from typing import Any
 
 import numpy as np
@@ -34,6 +37,8 @@ PLOT_CHANNELS = [
     "charge_temp_c", "pedal_pct",
 ]
 MAX_PLOT_POINTS = 1500
+MAX_UPLOAD_COLUMNS = 512
+MAX_UPLOAD_RPM = 10_000
 BASELINE = (12.0, 1.0, 0.92)  # (spark_deg, boost_bar, lambda) reference for the gain figure
 
 SAMPLES = {
@@ -63,13 +68,48 @@ def clean(obj: Any) -> Any:
 
 
 # ------------------------------- logs -------------------------------
-def sample_log(sample_id: str) -> LogFrame:
+_sample_lock = Lock()
+
+
+@lru_cache(maxsize=len(SAMPLES))
+def _cached_sample_log(sample_id: str) -> LogFrame:
     spec = SAMPLES[sample_id]
     raw = generate_cobb_wot_log(spark_offset_deg=spec["spark_offset_deg"], seed=spec["seed"])
     return ingest_dataframe(raw, profile=COBB_EA888, meta={"source_path": f"sample:{sample_id}"})
 
 
+def sample_log(sample_id: str) -> LogFrame:
+    """Generate each built-in log once, including concurrent first requests."""
+    with _sample_lock:
+        return _cached_sample_log(sample_id)
+
+
+def _validate_csv_shape(content: bytes, max_rows: int) -> None:
+    """Check logical records, including quoted headers, before allocating a DataFrame."""
+    try:
+        with io.TextIOWrapper(io.BytesIO(content), encoding="utf-8-sig", newline="") as stream:
+            reader = csv.reader(stream, strict=True)
+            width = None
+            rows = 0
+            for row in reader:
+                if not row or (len(row) == 1 and not row[0].strip()):
+                    continue
+                if len(row) > MAX_UPLOAD_COLUMNS:
+                    raise InputError(f"CSV has too many columns (maximum {MAX_UPLOAD_COLUMNS})")
+                if width is None:
+                    width = len(row)
+                    continue
+                if len(row) > width:
+                    raise InputError("CSV record has more columns than its header")
+                rows += 1
+                if rows > max_rows:
+                    raise InputError(f"log too long (> {max_rows} rows)")
+    except (csv.Error, UnicodeError) as exc:
+        raise InputError(f"could not parse CSV: {exc}") from exc
+
+
 def parse_upload(content: bytes, filename: str, max_rows: int = 200_000) -> LogFrame:
+    _validate_csv_shape(content, max_rows)
     try:
         raw = pd.read_csv(io.BytesIO(content), nrows=max_rows + 1)
     except Exception as e:  # pandas raises a zoo of parser errors
@@ -87,6 +127,8 @@ def parse_upload(content: bytes, filename: str, max_rows: int = 200_000) -> LogF
     errors = data_errors(lf.df)
     if errors:
         raise InputError("; ".join(errors))
+    if not lf.df["rpm"].between(0, MAX_UPLOAD_RPM).all():
+        raise InputError(f"RPM must be within 0–{MAX_UPLOAD_RPM}")
     return lf
 
 
@@ -156,7 +198,11 @@ def predict_point(ensemble, rpm, boost_bar, lam, spark_deg, charge_temp_c, octan
 
     sparks = np.linspace(*domain.SPARK, sweep_n)
     s_mean, s_std = ensemble.predict(_features(rpm, boost_bar, lam, sparks, charge_temp_c, octane))
-    phys_sweep = [simulate_wot(op, EA888_GEN3, spark_deg=float(s)) for s in sparks]
+    knock_limit = (phys.knock_limited_deg, phys.knock_unavoidable)
+    phys_sweep = [
+        simulate_wot(op, EA888_GEN3, spark_deg=float(s), knock_limit=knock_limit)
+        for s in sparks
+    ]
 
     return clean(
         {

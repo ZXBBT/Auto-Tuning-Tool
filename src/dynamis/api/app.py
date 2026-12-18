@@ -30,6 +30,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -58,9 +59,12 @@ class Settings:
     static_dir: str | None = os.getenv("DYNAMIS_STATIC_DIR") or None
     max_ws_clients: int = int(os.getenv("DYNAMIS_MAX_WS", "25"))
     ws_session_s: float = float(os.getenv("DYNAMIS_WS_SESSION_S", "900"))
+    max_heavy_requests: int = 2
+    heavy_wait_s: float = 1.0
     # (tokens/s, burst) per client IP
     limits: dict = field(default_factory=lambda: {
-        "optimize": (6 / 60, 3), "analyze": (30 / 60, 10), "predict": (10.0, 40), "ws": (6 / 60, 4),
+        "optimize": (6 / 60, 3), "analyze": (30 / 60, 10), "predict": (10.0, 40),
+        "sample": (1.0, 30), "ws": (6 / 60, 4),
     })
 
 
@@ -109,6 +113,7 @@ def warm_up(ensemble) -> None:
 def create_app(settings: Settings | None = None, ensemble=None) -> FastAPI:
     settings = settings or Settings()
     buckets = {k: TokenBucket(*v) for k, v in settings.limits.items()}
+    heavy_slots = asyncio.Semaphore(settings.max_heavy_requests)
     state: dict = {"ensemble": ensemble, "started": time.time(), "ws_clients": 0}
 
     @asynccontextmanager
@@ -138,6 +143,17 @@ def create_app(settings: Settings | None = None, ensemble=None) -> FastAPI:
             raise HTTPException(429, f"rate limit exceeded for {kind}; retry in {retry:.0f}s",
                                 headers={"Retry-After": str(max(1, round(retry)))})
 
+    async def run_heavy(fn, *args, **kwargs):
+        """Admit CPU-heavy work on the event loop before taking a worker thread."""
+        try:
+            await asyncio.wait_for(heavy_slots.acquire(), timeout=settings.heavy_wait_s)
+        except asyncio.TimeoutError as exc:
+            raise HTTPException(429, "server busy; retry shortly", headers={"Retry-After": "1"}) from exc
+        try:
+            return await run_in_threadpool(fn, *args, **kwargs)
+        finally:
+            heavy_slots.release()
+
     def ens():
         if state["ensemble"] is None:
             raise HTTPException(503, "model not loaded yet")
@@ -155,7 +171,7 @@ def create_app(settings: Settings | None = None, ensemble=None) -> FastAPI:
 
     # ---------------------------------------------------------------- info
     @app.get("/api/health")
-    def health():
+    async def health():
         return {
             "status": "ok",
             "version": __version__,
@@ -186,30 +202,34 @@ def create_app(settings: Settings | None = None, ensemble=None) -> FastAPI:
         return service.analyze_log(service.sample_log(sample_id), octane=octane)
 
     @app.get("/api/samples/{sample_id}/analysis")
-    def sample_analysis(sample_id: str, octane: float = 98.0):
+    async def sample_analysis(sample_id: str, request: Request, octane: float = 98.0):
+        limit("sample", request)
         if sample_id not in service.SAMPLES:
             raise HTTPException(404, f"unknown sample {sample_id!r}")
         if not domain.OCTANE[0] <= octane <= domain.OCTANE[1]:
             raise HTTPException(422, f"octane must be within {domain.OCTANE}")
-        return _sample_analysis(sample_id, octane)
+        return await run_heavy(_sample_analysis, sample_id, octane)
 
     @app.post("/api/logs/analyze")
-    def analyze_upload(request: Request, file: UploadFile = File(...), octane: float = Form(98.0)):
+    async def analyze_upload(request: Request, file: UploadFile = File(...), octane: float = Form(98.0)):
         limit("analyze", request)
         if not domain.OCTANE[0] <= octane <= domain.OCTANE[1]:
             raise HTTPException(422, f"octane must be within {domain.OCTANE}")
         max_bytes = int(settings.max_upload_mb * 1024 * 1024)
-        content = file.file.read(max_bytes + 1)
-        if len(content) > max_bytes:
-            raise HTTPException(413, f"file larger than {settings.max_upload_mb:g} MB")
-        lf = service.parse_upload(content, file.filename or "upload.csv")
-        return service.analyze_log(lf, octane=octane)
+        def analyze():
+            content = file.file.read(max_bytes + 1)
+            if len(content) > max_bytes:
+                raise HTTPException(413, f"file larger than {settings.max_upload_mb:g} MB")
+            lf = service.parse_upload(content, file.filename or "upload.csv")
+            return service.analyze_log(lf, octane=octane)
+
+        return await run_heavy(analyze)
 
     # ------------------------------------------------------------ explorer
     @app.post("/api/predict")
-    def predict(body: PredictIn, request: Request):
+    async def predict(body: PredictIn, request: Request):
         limit("predict", request)
-        return service.predict_point(ens(), **body.model_dump())
+        return await run_heavy(service.predict_point, ens(), **body.model_dump())
 
     # ------------------------------------------------------------ optimizer
     @app.post("/api/optimize", status_code=202)

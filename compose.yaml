@@ -6,9 +6,17 @@
 # See deploy/DEPLOY.md.
 name: dynamis
 
+x-logging: &rotated-logs
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   api:
-    image: ${DYNAMIS_API_IMAGE:?set the API image reference}
+    image: ${DYNAMIS_API_IMAGE:?set DYNAMIS_API_IMAGE in .env (see .env.example)}
+    init: true
+    logging: *rotated-logs
     restart: unless-stopped
     environment:
       DYNAMIS_TORCH_THREADS: "2"
@@ -20,11 +28,14 @@ services:
     cpu_quota: 200000
 
   web:
-    image: ${DYNAMIS_WEB_IMAGE:?set the Web image reference}
+    image: ${DYNAMIS_WEB_IMAGE:?set DYNAMIS_WEB_IMAGE in .env (see .env.example)}
     restart: unless-stopped
+    logging: *rotated-logs
     depends_on:
       api:
-        condition: service_healthy
+        # Keep serving the frontend during an API restart; API requests may briefly return 502.
+        # 'up --wait' still checks the API's own health before reporting success.
+        condition: service_started
     environment:
       DOMAIN_DIRECT: ${DOMAIN_DIRECT:-localhost}
       # a whole Caddyfile line, empty without an email: placeholder addresses can't register with ACME
@@ -41,6 +52,7 @@ services:
     image: cloudflare/cloudflared:2025.4.0
     profiles: ["tunnel"]
     restart: unless-stopped
+    logging: *rotated-logs
     depends_on:
       - web
     command: tunnel --no-autoupdate run
