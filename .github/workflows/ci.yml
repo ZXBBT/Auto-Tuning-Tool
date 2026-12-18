@@ -87,7 +87,6 @@ jobs:
           docker compose config -q
           docker compose -f compose.yaml -f compose.cloud.yaml config -q
           docker compose -f compose.yaml -f compose.direct.yaml config -q
-          docker compose -f compose.release.yaml -f compose.cloud.yaml config -q
       - name: Build the app and confirm the base image requires a checkpoint
         run: |
           docker build -f deploy/api.Dockerfile -t "$DYNAMIS_API_IMAGE" .
@@ -101,6 +100,8 @@ jobs:
           else:
               raise AssertionError("public image unexpectedly shipped a model")
           '
+      - name: Verify installation configuration and container recovery
+        run: bash tests/verify_compose.sh
       - name: Start the isolated stack with the test predictor
         run: docker compose up -d --no-build --wait --wait-timeout 180
       - name: Wait for Caddy on the published port

@@ -11,65 +11,158 @@ workflow are maintained in [Dynamis models](https://github.com/ZXBBT/dynamis-mod
 
 # Cloud server
 
-Needs: x86-64 (ARM64 is untested for the API image), 1 vCPU, 1 GB RAM, 10 GB disk, and outbound
-internet for the build.
-The first build takes a few minutes. If your user isn't in the `docker` group, prefix the
-`docker` commands with `sudo`.
+The tested baseline is Ubuntu 24.04 LTS x86-64, 2 vCPUs, 4 GB RAM and 20 GB disk,
+with outbound internet for image pulls. Smaller hosts and ARM64 need separate validation.
+The first pull downloads the API and Web images. All application dependencies are in those images.
 
-## 1. Prepare the release
+## 1. Install Docker on a fresh Ubuntu host
 
-Copy `compose.yaml` and `compose.cloud.yaml` from the matching application revision.
-Sign in to GHCR with access to the private packages and set the approved API and Web
-image digests in `.env` as `DYNAMIS_API_IMAGE` and `DYNAMIS_WEB_IMAGE`.
+Use Docker's official [Ubuntu apt repository](https://docs.docker.com/engine/install/ubuntu/).
+If Docker Engine and Compose are already available, proceed to step 2.
 
 ```bash
-docker compose pull
-```
-
-## 2. Start it
-
-On the server, in `~/dynamis`, pick one:
-
-**Private** (reachable only from the server itself):
-
-```bash
-docker compose up -d --wait
-```
-
-View it from your PC with `ssh -L 8080:127.0.0.1:8080 user@server` and http://localhost:8080.
-
-**Public, plain HTTP on the IP** (open TCP 80 in the provider's firewall):
-
-```bash
-docker compose -f compose.yaml -f compose.cloud.yaml up -d --wait
-```
-
-**Public, HTTPS on a domain.** Create an A record (DNS only, not proxied) to the server's IP
-and open TCP 80, TCP 443 and UDP 443. Then:
-
-```bash
-cat >> .env <<'EOF'
-COMPOSE_FILE=compose.yaml:compose.cloud.yaml
-DOMAIN_DIRECT=demo.example.com
+sudo apt-get update
+sudo apt-get install -y ca-certificates curl
+sudo install -d -m 0755 /etc/apt/keyrings
+sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+sudo chmod a+r /etc/apt/keyrings/docker.asc
+sudo tee /etc/apt/sources.list.d/docker.sources >/dev/null <<EOF
+Types: deb
+URIs: https://download.docker.com/linux/ubuntu
+Suites: $(. /etc/os-release; echo "$VERSION_CODENAME")
+Components: stable
+Architectures: $(dpkg --print-architecture)
+Signed-By: /etc/apt/keyrings/docker.asc
 EOF
-docker compose up -d --wait
+sudo apt-get update
+sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-compose-plugin
+sudo systemctl enable --now docker
+sudo docker version
+sudo docker compose version
 ```
 
-Caddy obtains and renews the certificate. `ACME_EMAIL=you@your-domain` in `.env` is optional.
+The commands below use `sudo` consistently. If you have deliberately granted your user
+access to Docker, omit `sudo` throughout. Docker credentials are tied to the account running
+the Docker CLI, so sign in using the same convention you use for Compose.
 
-## 3. Check it
+## 2. Download the deployment files and select the release
+
+Open **Release Dynamis images** in the [private models repository](https://github.com/ZXBBT/dynamis-models/actions).
+Choose a successful, approved release run. Its summary contains the full application commit,
+the model version and both image references. Use the numeric run ID from its URL as the release
+directory name. Keep the API and Web digests from the same run.
+Initialize a release directory once. If retrying the deployment, keep its existing `.env`
+so any ingress settings are preserved.
 
 ```bash
-docker compose ps              # api "healthy", web "Up"
-docker compose logs -f         # follow logs
+read -r -p "Release run ID: " release_id
+read -r -p "Application commit SHA: " app_commit
+read -r -p "Full DYNAMIS_API_IMAGE reference: " api_image
+read -r -p "Full DYNAMIS_WEB_IMAGE reference: " web_image
+mkdir -p "$HOME/dynamis/releases/$release_id"
+cd "$HOME/dynamis/releases/$release_id"
+base="https://raw.githubusercontent.com/ZXBBT/Auto-Tuning-Tool/$app_commit"
+for file in compose.yaml compose.cloud.yaml .env.example; do
+  curl -fsSL "$base/$file" -o "$file"
+done
+cp .env.example .env
+sed -i "s|^DYNAMIS_API_IMAGE=.*|DYNAMIS_API_IMAGE=$api_image|; s|^DYNAMIS_WEB_IMAGE=.*|DYNAMIS_WEB_IMAGE=$web_image|" .env
+chmod 600 .env
 ```
 
-The containers restart after a reboot as long as Docker starts at boot
-(`sudo systemctl enable docker`).
+Both values use the full registry digest format, for example:
+
+```dotenv
+DYNAMIS_API_IMAGE=ghcr.io/<owner>/<api-package>@sha256:<api-digest>
+DYNAMIS_WEB_IMAGE=ghcr.io/<owner>/<web-package>@sha256:<web-digest>
+```
+
+For private GHCR packages, use a GitHub account with package access and a
+[personal access token (classic) with read:packages](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry).
+Enter the token at the hidden prompt. The deployment env file only needs image references.
+
+```bash
+read -r -p "GitHub username: " gh_user
+read -r -s -p "GHCR read token: " gh_token; printf '\n'
+printf '%s' "$gh_token" | sudo docker login ghcr.io -u "$gh_user" --password-stdin
+unset gh_token
+sudo docker compose -p dynamis config -q
+sudo docker compose -p dynamis pull
+```
+
+## 3. Start it
+
+From the same release directory, choose one mode. Use project name `dynamis` for each
+update and rollback so the existing Caddy data volumes are reused.
+
+**Private** (local access via loopback):
+
+```bash
+sudo docker compose -p dynamis up -d --wait
+```
+
+Use `ssh -L 8080:127.0.0.1:8080 user@server` from your PC, then visit http://localhost:8080.
+
+**Public HTTP on the server IP.** Allow TCP 80 in the provider's firewall:
+
+```bash
+sudo docker compose -p dynamis -f compose.yaml -f compose.cloud.yaml up -d --wait
+```
+
+**Public HTTPS on a domain.** Create an A record pointing directly at the server IP and
+allow TCP 80 and TCP 443 (UDP 443 is optional for HTTP/3). Set the existing domain key once:
+
+```bash
+read -r -p "DNS hostname: " domain
+sed -i "s|^DOMAIN_DIRECT=.*|DOMAIN_DIRECT=$domain|" .env
+sudo docker compose -p dynamis -f compose.yaml -f compose.cloud.yaml up -d --wait
+```
+
+Caddy obtains and renews the TLS certificate. The optional `ACME_EMAIL` key in `.env`
+can be set to your contact address.
+
+## 4. Verify and troubleshoot
+
+```bash
+sudo docker compose -p dynamis ps
+curl -fsS http://127.0.0.1:8080/api/health
+sudo docker compose -p dynamis logs --tail 100 api web
+```
+
+Expect an API status of `healthy`, a running Web service and a JSON response with
+`"status":"ok"` and `"model_loaded":true`. For cloud HTTP also check the server IP, and
+for HTTPS use `curl -fsS "https://$domain/api/health"`. For a custom loopback port use its
+`DYNAMIS_HTTP_PORT` value.
+
+If the API is unhealthy, `up --wait` reports failure; the frontend remains available. Review
+the API and Web logs, confirm the digests are the approved pair, and check disk and memory with
+`df -h` and `sudo docker stats --no-stream`. Roll back if health does not recover.
+Docker is enabled at boot and services use `restart: unless-stopped`.
+
+## 5. Update or roll back
+
+For each new approved run, repeat step 2 in its new release directory and pull its image pair
+before updating. Preserve the previous release directory and its `.env`, and choose the same
+ingress mode and project name when starting the new release. Stop using the application before
+updating because active jobs live in API process memory.
+
+To roll back, enter the previous release directory, then run the same pull/start sequence as before:
+
+```bash
+read -r -p "Previous release run ID: " previous_id
+cd "$HOME/dynamis/releases/$previous_id"
+sudo docker compose -p dynamis pull
+sudo docker compose -p dynamis up -d --wait
+curl -fsS http://127.0.0.1:8080/api/health
+```
+
+If using public HTTP/HTTPS, include `-f compose.yaml -f compose.cloud.yaml` in both Compose
+commands. Keep the previous published digests accessible and retain the named Caddy volumes.
 
 ## Moving the demo from the home PC
 
-- **Don't copy the home `.env`.** It selects the home overlay and holds the home's tokens.
+- **Don't copy the home `.env`.** Prepare the cloud release's image references as in step 2.
+  Transfer only an ingress credential you have deliberately approved for that server.
 - **Same direct domain:** stop the home DDNS updater *before* changing the A record, or it
   sets the record back to the home IP within 5 minutes. At home, remove the `COMPOSE_FILE`
   line from `.env` and run `docker compose up -d --remove-orphans`.
@@ -107,10 +200,15 @@ ingress paths into the same containers:
 
 Below, replace `example.com` with your domain. The examples use `tuner.example.com` for
 path A and `direct.example.com` for path B.
+Run Compose commands from WSL, where the colon-separated `COMPOSE_FILE` examples apply.
 
 ---
 
 ## 0. Local stack (no domain needed)
+
+Prepare `.env` with the approved API and Web digests and authenticate Docker to GHCR
+as in the cloud release guide. Use your existing project and keep the Caddy volumes.
+The home deployment also needs `compose.direct.yaml` from the matching application commit.
 
 ```bash
 docker compose pull
@@ -231,7 +329,8 @@ updater. Then remove the router's port forwards.
 - Only Caddy is reachable from outside. The API container has no published ports.
 - Caddy sets HSTS on path B, plus a strict CSP, `X-Frame-Options`, `nosniff` and a
   referrer policy. It limits request bodies to 6 MB (the API also enforces a 5 MB upload cap).
-- The API checks every input against the model's training domain and rate-limits per client IP.
+- The API validates prediction/optimization parameters against the model domain, checks CSV
+  sizes and operating ranges, and rate-limits per client IP and bounds concurrent analysis work.
   On path A the client IP comes from `CF-Connecting-IP`. On path B Caddy strips that header,
   so nobody can forge it to dodge the limiter.
 - The API container runs as a non-root user, with memory and CPU limits.
@@ -239,10 +338,9 @@ updater. Then remove the router's port forwards.
 
 ## Troubleshooting
 
-- **`error getting credentials` on `docker pull`/`build` inside WSL.** Docker Desktop's
+- **`error getting credentials` on `docker pull` inside WSL.** Docker Desktop's
   credential helper (`credsStore: desktop.exe` in `~/.docker/config.json`) sometimes fails
-  from WSL. Public images don't need credentials, so pointing Docker at an empty config for
-  the command works around it for public base images. To pull private release images, use a Docker config authenticated to GHCR.
+  from WSL. Use a separate Docker config authenticated to GHCR as the same user running Compose.
 - **Optimizer feels slow.** It's CPU-only in the container and should take about 4 s. Check
   `docker stats`. The API is capped at 2 CPUs.
 - **Let's Encrypt fails on path B.** Port 80 isn't reaching Caddy (check the forward and the
@@ -273,21 +371,5 @@ The workflow records both deployment digests in the run summary after registry p
 Keep the GHCR packages private because readers of the API image can extract its checkpoint.
 The workflow never connects to a deployment host.
 
-### Deploy and roll back on Ubuntu
-
-On the target host, create a separate release directory with `compose.release.yaml` and, for
-direct cloud HTTP/HTTPS, `compose.cloud.yaml` from the release's application commit. Log in to
-GHCR with read access to the packages. Put the two digest-pinned references from the release
-summary in a versioned deployment env file. Run these commands using that file:
-
-```bash
-docker compose --env-file release.env -f compose.release.yaml pull
-docker compose --env-file release.env -f compose.release.yaml up -d --no-build --wait
-curl -fsS http://127.0.0.1:8080/api/health
-```
-
-For direct cloud ingress, include `-f compose.cloud.yaml` in both Compose commands. The loopback
-URL above still works. Set `DYNAMIS_HTTP_PORT` if port 8080 is occupied. For rollback, reapply the
-previous release's Compose files and env file using the same project name and Docker volumes.
-The API image already carries its matching checkpoint. Keep the prior published digests available
-in GHCR while that release is a rollback target.
+For deploying and rolling back the approved digest pair, follow the [cloud server guide](#cloud-server)
+above.

@@ -49,10 +49,23 @@ Caddy (static files, reverse proxy, TLS, security headers) · Docker Compose · 
 
 Authorized deployments run the versioned API and Web images using Docker Engine and Docker Compose.
 The API image contains the matching inference wheel and checkpoint from the private
-[Dynamis models repository](https://github.com/ZXBBT/dynamis-models). Set `DYNAMIS_API_IMAGE`
-and `DYNAMIS_WEB_IMAGE` to the approved image digests and sign in to GHCR with pull access.
+[Dynamis models repository](https://github.com/ZXBBT/dynamis-models).
+The [Ubuntu deployment guide](deploy/DEPLOY.md#cloud-server) walks through installation,
+downloading the release configuration, choosing the approved digest pair from the private
+workflow run summary, and signing in to GHCR with pull access.
+
+For an existing Docker host that already has the matching Compose files, prepare `.env` from
+[`.env.example`](.env.example) and fill in both required image references:
+
+```dotenv
+DYNAMIS_API_IMAGE=ghcr.io/<owner>/<api-package>@sha256:<api-digest>
+DYNAMIS_WEB_IMAGE=ghcr.io/<owner>/<web-package>@sha256:<web-digest>
+```
+
+Then authenticate Docker according to the guide and run:
 
 ```bash
+docker compose config -q
 docker compose pull
 docker compose up -d --wait
 ```
@@ -91,7 +104,8 @@ runners for branch pushes and pull requests.
   source with a test-only predictor. It checks the published port, then runs
   [smoke tests](scripts/smoke_test.py) through Caddy for frontend assets, prediction, CSV upload, optimizer progress
   over SSE and WebSocket telemetry. Playwright exercises the built UI in Chromium. The job also
-  checks restart recovery and the cloud overlay over HTTP and local HTTPS using Caddy's test CA.
+  checks fresh-release configuration, process reaping, restart and unhealthy-update recovery,
+  plus the cloud overlay over HTTP and local HTTPS using Caddy's test CA.
 
 Public CI uses no deployment credentials and publishes no images. The private release workflow verifies the real model and runtime on a separate runner.
 

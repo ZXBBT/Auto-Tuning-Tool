@@ -15,6 +15,14 @@ test('loads a sample and switches to another pull', async ({page}) => {
   await page.getByRole('button', {name: /Near the knock limit/}).click()
   await expect(page.locator('button.choice[aria-pressed=true]')).toContainText('Near the knock limit')
   await expect(page.locator('.findings')).toBeVisible()
+  const octane = page.getByRole('slider', {name: 'Fuel octane (RON)'})
+  for (const [key, value] of [['Home', 91], ['End', 104], ['Home', 91]] as const) {
+    const pending = page.waitForResponse(r => r.url().includes(`/analysis?octane=${value}`))
+    await octane.press(key)
+    expect((await pending).status()).toBe(200)
+    await expect(page.locator('.findings')).toBeVisible()
+    await expect(page.getByRole('alert')).toHaveCount(0)
+  }
 })
 
 test('retains a single event lost from a downsampled chart', async ({page}) => {

@@ -8,17 +8,19 @@ case "$COMPOSE_PROJECT_NAME" in
   *) echo 'Expected a dedicated dynamis-release-ci project' >&2; exit 2 ;;
 esac
 
-compose=(docker compose -f compose.release.yaml)
+# Never inherit a workstation .env or enable optional ingress services.
+unset COMPOSE_PROFILES
+compose=(docker compose --env-file /dev/null -f compose.yaml)
 cleanup() {
   if [[ $1 != 0 ]]; then
-    "${compose[@]}" ps -a
-    "${compose[@]}" logs --no-color --tail 80
+    "${compose[@]}" ps -a || true
+    "${compose[@]}" logs --no-color --tail 80 || true
   fi
   "${compose[@]}" down --volumes
 }
 trap 'cleanup "$?"' EXIT
 
-"${compose[@]}" up -d --no-build --pull never --wait --wait-timeout 180
+"${compose[@]}" up -d --no-build --pull never --wait --wait-timeout 180 api web
 curl -fsS --max-time 5 --retry 10 --retry-delay 1 --retry-all-errors \
   "http://127.0.0.1:$DYNAMIS_HTTP_PORT/api/health" |
   python3 -c 'import json,sys; assert json.load(sys.stdin)["model_loaded"]'

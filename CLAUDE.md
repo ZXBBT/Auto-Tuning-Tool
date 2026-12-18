@@ -69,8 +69,10 @@ held-out error plateaus by ~2000 samples; the default n=3000 is already past it)
   provenance-tracked log store).
 - `src/dynamis/calibration/` — `predict` (cheap target predictors), `fit` (scipy
   least_squares, `diff_step=1e-3`), `dataset`.
-- `src/dynamis/model/` — `data` (torch-free dataset gen), `surrogate` (MLP), `ensemble`
-  (DeepEnsemble, save/load).
+- `src/dynamis/model_contract.py` — application feature/target contract, operating domain,
+  and adapter for loading the approved private inference package.
+- Private `ZXBBT/dynamis-models` — training, datasets, model evaluation, checkpoint and inference
+  wheel releases, version lock and image publishing. The app repository is public.
 - `src/dynamis/optimize/` — `constraints` (`SafetyLimits`), `optimizer` (`optimize_sweep`).
 - `src/dynamis/diagnostics/` — `detectors`, `report`.
 - `src/dynamis/cli/` — `main` (typer app), `progress` (the `Pulse` progress reporter).
@@ -80,8 +82,9 @@ held-out error plateaus by ~2000 samples; the default n=3000 is already past it)
   illustrative), `stream` (looping simulated drive cycle → CAN frames for the WebSocket).
 - `frontend/` — React + TS + Vite + Recharts web app (5 tabs). `deploy/` — Dockerfiles,
   Caddyfile, `DEPLOY.md`. Root: `compose.yaml` (+ overlays `compose.direct.yaml` = home, `compose.cloud.yaml` = cloud server),
-  `.env.example` (optional).
-- `scripts/` — demo runners per stage. `tests/` — 10 files, 47 tests.
+  `.env.example` (both approved image digests required).
+- `scripts/` — stage demos and release smoke tests. `tests/` — 208 backend tests and Compose integration checks;
+  the public CI uses an isolated test predictor, and the private workflow verifies real model artifacts.
 
 ## Environment & commands
 
@@ -92,19 +95,22 @@ held-out error plateaus by ~2000 samples; the default n=3000 is already past it)
   CLI entry point `dynamis`.
 - Always invoke the venv explicitly (the shell resets cwd between commands):
   ```bash
-  cd /mnt/d/project/Dynamis && .venv/bin/python -m pytest -q      # 47 tests
+  cd /mnt/d/project/Dynamis && .venv/bin/python -m pytest -q
   cd /mnt/d/project/Dynamis && .venv/bin/ruff check                # lint
   cd /mnt/d/project/Dynamis && .venv/bin/dynamis --help            # CLI
-  cd /mnt/d/project/Dynamis && .venv/bin/uvicorn dynamis.api.app:create_app --factory --port 8000
+  # For local real-model API development, install the approved private wheel and supply the checkpoint.
+  cd /mnt/d/project/Dynamis && DYNAMIS_MODEL_PATH=/path/to/surrogate.pt .venv/bin/uvicorn dynamis.api.app:create_app --factory --port 8000
   cd /mnt/d/project/Dynamis/frontend && . ~/.nvm/nvm.sh && npm run dev   # Vite proxies /api -> :8000
-  cd /mnt/d/project/Dynamis && DOCKER_CONFIG=<empty dir> docker compose up -d --build  # -> :8080
+  # In an explicitly approved deployment window, after configuring .env and authenticating:
+  docker compose pull
+  docker compose up -d --wait  # -> :8080
   ```
 - Node 22 via nvm in `~/.nvm` (user-space). Docker Desktop with WSL integration; its
   `credsStore: desktop.exe` helper fails from WSL, so run docker with `DOCKER_CONFIG`
-  pointing at a dir holding `{}` (public images need no creds).
-- CLI commands: `ingest`, `diagnose`, `make-synthetic`, `add-log`, `train`, `optimize`.
-  `train`/`optimize` import torch lazily; the others work without it. Long jobs
-  (data-gen, training, optimize) show a live `Pulse` progress bar.
+  pointing at a separate config authenticated to GHCR when using private images.
+- CLI commands: `ingest`, `diagnose`, `make-synthetic`, `add-log`, `optimize`.
+  `optimize` requires the matching private inference wheel and checkpoint, and imports torch
+  lazily. The private models repository owns training.
 
 ## Conventions / lessons (things that bit us — keep them)
 
@@ -122,11 +128,11 @@ held-out error plateaus by ~2000 samples; the default n=3000 is already past it)
 - **torch `set_num_threads` is per-thread**: set it in the job worker (ThreadPoolExecutor
   initializer) or the optimizer runs ~10x slower there. First torch op from the venv on
   `/mnt/d` costs ~20 s (lazy lib loading over 9P); in Docker it's fast. API warms up at startup.
-- **Docker must build on a bare host** (only Engine + Compose): the model is trained in the image
-  build (no `models/` mount), `.dockerignore` is an allowlist, Python deps are pinned in
-  `deploy/requirements.txt` (update it with `pyproject.toml`; the build fails otherwise), and the
-  Dockerfiles use no BuildKit-only syntax. Don't use `cpus:` in Compose (fails on 1-vCPU hosts).
-- **`torch.save` to a read-only path raises `RuntimeError`**, not `OSError`.
+- **Deploy prebuilt images on a bare host** (Engine + Compose): the private release workflow
+  locks and verifies both model artifacts and packages them with the API. Release startup requires
+  the checkpoint; app builds have no training step. `.dockerignore` is an allowlist and Python
+  dependencies are pinned in `deploy/requirements.txt` (update it alongside `pyproject.toml`).
+  Use CPU quota settings compatible with 1-vCPU hosts.
 - **Recharts finds axes/grid/tooltip by element type** — wrapper *components* silently don't
   render; `frontend/src/components/axes.tsx` exposes plain functions returning elements.
 
@@ -145,9 +151,10 @@ record kept current by the `ddns` container; Let's Encrypt cert via HTTP-01; `.e
 `COMPOSE_FILE` to include `compose.direct.yaml`). Path **A** LIVE 2026-10-22 at
 `https://tuner.dynamistuning.com` (tunnel `dynamis`, route → `http://web:8080`, 4 QUIC conns
 yvr01/sea08; `.env` sets `COMPOSE_PROFILES=tunnel`). Both paths pass the Playwright UI test.
-W5 next: README/resume bullets/demo script.
-Cloud-ready Compose (Dec 2026): tested on blank VMs; not yet deployed to a real server
-(`deploy/DEPLOY.md`, "Cloud server").
+Cloud-ready image-based Compose (Dec 2026): application CI, the private model release and GHCR
+staging verification passed. A blank Ubuntu 24.04 KVM guest with 2 vCPUs, 4 GB RAM and 20 GB disk
+successfully pulled and started the approved staging pair and recovered from a guest reboot.
+AWS deployment and a live-demo release update require separate operator approval.
 
 **Pending:**
 - **M3 proper (real-data calibration)** — the gating item. User is sourcing a real EA888
@@ -164,5 +171,5 @@ Cloud-ready Compose (Dec 2026): tested on blank VMs; not yet deployed to a real 
 - Declined a mass web scraper for logs (metadata like fuel/mods/turbo isn't in the files →
   low value; plus ToS/consent). Agreed path: curated manual collection + licensed datasets.
 - Be honest about what's validated vs. simulated; report failures plainly.
-- GitHub remote: `github.com/ZXBBT/Auto-Tuning-Tool` (private, SSH). Commit/push only when
-  asked.
+- GitHub repository: `github.com/ZXBBT/Auto-Tuning-Tool` (public, SSH remote).
+  The model repository `github.com/ZXBBT/dynamis-models` is private. Commit/push only when asked.

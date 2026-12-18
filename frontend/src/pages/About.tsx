@@ -13,7 +13,7 @@ export default function About({ meta, health }: { meta: Meta | null; health: Hea
 
       <div className="card" style={{ marginBottom: 16 }}>
         <h3>Request path</h3>
-        <p className="sub">Served from a home PC. Two independent ingress paths reach the same stack.</p>
+        <p className="sub">The same container stack supports local, direct HTTPS and tunnel deployments.</p>
         <Diagram />
       </div>
 
@@ -37,7 +37,7 @@ export default function About({ meta, health }: { meta: Meta | null; health: Hea
           See the <a href="/api/docs">OpenAPI docs</a>.</li>
         <li><b>Frontend:</b> React, TypeScript, and Vite, with Recharts. The CAN decoder (bit fields, CRC-8, alive counter) runs in the browser.</li>
         <li><b>Deployment:</b> Docker Compose with Caddy (static files, reverse proxy, TLS, security headers) and the API
-          container. Ingress is through a Cloudflare Tunnel, or directly through the router with dynamic DNS and Let's Encrypt.</li>
+          container. Ingress can use a Cloudflare Tunnel or direct HTTP/HTTPS access, with dynamic DNS when needed.</li>
       </ul>
 
       <h3>Honest limitations</h3>
@@ -71,7 +71,7 @@ function Box(props: { x: number; y: number; w: number; h: number; title: string;
 function Diagram() {
   return (
     <svg className="diagram" viewBox="0 0 900 360" role="img"
-         aria-label="Browser reaches Caddy either through Cloudflare's edge and an outbound tunnel, or through the home router's port forward; Caddy serves the frontend and proxies /api to FastAPI.">
+         aria-label="Browser reaches Caddy through an optional Cloudflare tunnel or a direct public address; Caddy serves the frontend and proxies API requests to FastAPI.">
       <defs>
         <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
           <path d="M0 0L10 5L0 10z" fill="var(--muted)" />
@@ -82,11 +82,11 @@ function Diagram() {
       </defs>
 
       <rect className="group" x={380} y={20} width={505} height={325} rx={12} />
-      <text className="small" x={395} y={40}>Home PC · Docker Compose (WSL2)</text>
+      <text className="small" x={395} y={40}>Deployment host · Docker Compose</text>
 
       <Box x={10} y={150} w={130} h={60} title="Browser" lines={['HTTPS · SSE · WSS']} />
       <Box x={185} y={50} w={160} h={66} title="Cloudflare edge" lines={['DNS · TLS · DDoS shield']} />
-      <Box x={185} y={245} w={160} h={66} title="Home router" lines={['NAT · port-forward :443']} />
+      <Box x={185} y={245} w={160} h={66} title="Direct ingress" lines={['Public IP · HTTPS']} />
       <Box x={400} y={50} w={150} h={66} title="cloudflared" lines={['tunnel connector']} />
       <Box x={575} y={150} w={135} h={66} title="Caddy" lines={['reverse proxy · TLS']} accent />
       <Box x={575} y={262} w={135} h={56} title="Static frontend" lines={['React build']} />
@@ -104,7 +104,7 @@ function Diagram() {
       <path className="edge" d="M802 216 L802 242" markerEnd="url(#arrow)" />
 
       <text className="small" x={265} y={30} textAnchor="middle">A · tunnel subdomain</text>
-      <text className="small" x={265} y={338} textAnchor="middle" style={{ fill: 'var(--series-2)' }}>B · direct subdomain (DDNS)</text>
+      <text className="small" x={265} y={338} textAnchor="middle" style={{ fill: 'var(--series-2)' }}>B · direct address / domain</text>
     </svg>
   )
 }

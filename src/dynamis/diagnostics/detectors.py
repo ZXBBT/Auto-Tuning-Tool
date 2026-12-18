@@ -118,7 +118,8 @@ def estimate_timing_headroom(
     if not all(c in df.columns for c in need):
         return [Finding("timing", "info", "insufficient channels for timing-headroom estimate", source="model-estimated")], 0.0
 
-    seg = df.copy()
+    # Engine-off samples are valid log rows but cannot be evaluated by the WOT model.
+    seg = df.loc[df["rpm"] > 0].copy()
     seg["_bin"] = (seg["rpm"] // rpm_bin) * rpm_bin
     best_power, log_power, headroom, pos_bins = [], [], [], []
     for _, g in seg.groupby("_bin"):
